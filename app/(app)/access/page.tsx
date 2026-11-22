@@ -1,0 +1,55 @@
+"use client"
+
+/** Access: who holds admin accounts in YPF's outside services (and whether MFA is on), and leaver checklists from People. */
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { CheckCircle2, KeyRound, UserMinus } from "lucide-react"
+import { toast } from "sonner"
+import { ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
+import { rel, Section } from "@/components/pulse/bits"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { pulse } from "@/lib/data"
+import { errorMessage } from "@/lib/api-error"
+import { firstName, nameOf } from "@/lib/mock/seed"
+import { P } from "@/lib/permissions"
+import { useSession } from "@/lib/session"
+import { cn } from "@/lib/utils"
+
+export default function AccessPage() {
+  const qc = useQueryClient()
+  const { can } = useSession()
+  const q = useQuery({ queryKey: ["access"], queryFn: () => pulse.access() })
+  const setMfa = useMutation({ mutationFn: (v: { id: string; mfa: "on" | "off" | "unknown" }) => pulse.setAccount(v.id, { mfa: v.mfa }), onSuccess: () => { toast.success("Reviewed"); void qc.invalidateQueries({ queryKey: ["access"] }) }, onError: (e) => toast.error(errorMessage(e)) })
+  const tick = useMutation({ mutationFn: (v: { id: string; i: number; done: boolean }) => pulse.tickLeaver(v.id, v.i, v.done), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["access"] }); void qc.invalidateQueries({ queryKey: ["tasks"] }) }, onError: (e) => toast.error(errorMessage(e)) })
+  if (q.error) return <ErrorState error={q.error} />
+  if (!q.data) return <LoadingRows rows={6} />
+  const { accounts, leavers } = q.data
+  const noMfa = accounts.filter((a) => a.mfa !== "on")
+  return (
+    <>
+      <PageHeader title="Access" description="Admin accounts in the outside services YPF depends on, and what to close when someone leaves. YPF app roles are managed in the UMS and removed automatically." />
+      {noMfa.length > 0 && <div className="flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm"><KeyRound className="mt-0.5 size-5 text-amber-600" /><p><strong>Two-step sign-in isn&apos;t confirmed on {noMfa.length} admin account{noMfa.length > 1 ? "s" : ""}:</strong> {noMfa.map((a) => `${a.system} (${a.account})`).join(", ")}. These are the keys to YPF; turn it on today.</p></div>}
+      <Section title="Admin accounts" description="Who holds the keys outside YPF's own apps">
+        <div className="overflow-x-auto"><table className="w-full min-w-[640px] text-sm">
+          <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="px-5 py-2 font-medium">Service</th><th className="font-medium">Account</th><th className="font-medium">Held by</th><th className="font-medium">Two-step sign-in</th><th className="pr-5 font-medium">Last reviewed</th></tr></thead>
+          <tbody className="divide-y">{accounts.map((a) => (
+            <tr key={a.id} className={cn(a.mfa === "off" && "bg-red-500/5")}>
+              <td className="px-5 py-2.5 font-medium">{a.system}</td><td>{a.account}</td><td>{a.holders.map((h) => nameOf(h)).join(", ")}</td>
+              <td>{can(P.ACCESS) ? <Select value={a.mfa} onValueChange={(v) => setMfa.mutate({ id: a.id, mfa: v as "on" | "off" | "unknown" })}><SelectTrigger size="sm" className="h-8 w-32"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="on">On</SelectItem><SelectItem value="off">Off</SelectItem><SelectItem value="unknown">Not checked</SelectItem></SelectContent></Select> : <ToneBadge tone={a.mfa === "on" ? "good" : a.mfa === "off" ? "bad" : "warn"}>{a.mfa === "on" ? "On" : a.mfa === "off" ? "Off" : "Not checked"}</ToneBadge>}</td>
+              <td className="pr-5 text-xs text-muted-foreground">{a.reviewedAt ? rel(a.reviewedAt) : "never"}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </Section>
+      <Section title={<span className="flex items-center gap-2"><UserMinus className="size-4" /> Leavers</span>} description="Created automatically when People records someone's last day">
+        <div className="divide-y">{leavers.map((l) => { const done = l.items.filter((i) => i.done).length; return (
+          <div key={l.id} className="space-y-2 px-5 py-4">
+            <div className="flex flex-wrap items-center gap-2"><p className="mr-auto font-medium">{l.person} <span className="font-normal text-muted-foreground">· {l.title} · last day {new Date(`${l.lastDay}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span></p>{l.closedAt ? <ToneBadge tone="good"><CheckCircle2 className="size-3" /> All closed</ToneBadge> : <ToneBadge tone="warn">{done} of {l.items.length} done</ToneBadge>}</div>
+            <ul className="space-y-1.5">{l.items.map((it, i) => (
+              <li key={i}><label className={cn("flex items-center gap-2.5 text-sm", can(P.ACCESS) && "cursor-pointer")}><input type="checkbox" className="size-4 accent-[color:var(--primary)]" disabled={!can(P.ACCESS) || it.by === "system"} checked={it.done} onChange={(e) => tick.mutate({ id: l.id, i, done: e.target.checked })} /><span className={cn(it.done && "text-muted-foreground line-through")}>{it.label}</span>{it.done && it.by && <span className="text-[11px] text-muted-foreground">{it.by === "system" ? "automatic" : firstName(it.by)} {rel(it.at)}</span>}</label></li>
+            ))}</ul>
+          </div>
+        ) })}</div>
+      </Section>
+    </>
+  )
+}

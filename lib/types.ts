@@ -1,0 +1,48 @@
+/**
+ * Shared shapes for YPF Pulse. Platform shapes (session, roles, notifications)
+ * match the other YPF apps because they come from the same backend core.
+ * Pulse-specific shapes are in `lib/pulse/types.ts`.
+ */
+export type Money = string
+
+export type Role =
+  | "pulse.lead"
+  | "pulse.analyst"
+  | "pulse.engineer"
+  | "pulse.responder"
+  | "pulse.board_viewer"
+
+export interface Me {
+  constituentId: string
+  fullName: string
+  email: string
+  title: string
+  roles: Role[]
+}
+
+export interface SessionState {
+  aal: 1 | 2
+  mfaVerifiedAt: string | null
+}
+
+export interface AppNotification {
+  id: string
+  to: string
+  at: string
+  title: string
+  body: string | null
+  href: string | null
+  read: boolean
+  tone?: "good" | "warn" | "bad" | "info"
+}
+
+export interface AuditEvent {
+  id: string
+  at: string
+  actor: string
+  action: string
+  target: string
+  detail: string | null
+  reason: string | null
+  hash: string
+}

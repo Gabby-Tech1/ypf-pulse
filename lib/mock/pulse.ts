@@ -1,0 +1,724 @@
+/**
+ * In-browser stand-in for the `pulse` backend module. Same rules as the
+ * planning pack: only three reversible automatic actions, bigger actions need
+ * the approval PIN, nobody accepts risk on their own finding, a finding only
+ * closes after a verify scan, and the kill switch stops automatic actions.
+ */
+import { ApiError } from "../api-error"
+import type { Severity } from "../pulse/types"
+import type { Action, BoardSummary, Finding, PulseTask, Service } from "../pulse/types"
+import { audit, auditLog, has, latency, markRead, myNotifications, notify, notifyRole, requireAal2, requireRole, requireStepUp, resetCore, type MockSession } from "./core"
+import { ACTION_LABEL } from "../pulse/labels"
+import { makePulseSeed, SEED_VERSION, type PulseSeed } from "./pulse-seed"
+import { DEMO_USERS, firstName, nameOf } from "./seed"
+
+const KEY = "ypf-pulse.mock.v1"
+let db: PulseSeed | null = null
+const listeners = new Set<() => void>()
+export function onMockChange(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn) }
+function load(): PulseSeed {
+  if (db) return db
+  try { const raw = window.localStorage.getItem(KEY); const p = raw ? (JSON.parse(raw) as PulseSeed) : null; db = p && p.version === SEED_VERSION ? p : null } catch { db = null }
+  if (!db) { db = makePulseSeed(); save() }
+  return db
+}
+function save() { try { window.localStorage.setItem(KEY, JSON.stringify(db)) } catch { /* private mode */ } listeners.forEach((f) => f()) }
+export function resetMockData() { db = makePulseSeed(); resetCore(); save() }
+const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T
+const nowIso = () => new Date().toISOString()
+const MIN = 60_000
+
+const tech = (s: MockSession) => { if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) throw new ApiError("Only the technical team can see this", 403) }
+const isLead = (s: MockSession) => has(s, "pulse.lead")
+const canTriage = (s: MockSession) => has(s, "pulse.lead", "pulse.analyst", "pulse.responder")
+
+// ── Derived numbers ─────────────────────────────────────────────────────────
+export function forecast(p: PulseSeed["providers"][number]) {
+  const avg = p.dailyUse.reduce((a, b) => a + b, 0) / Math.max(1, p.dailyUse.length)
+  if (p.mode === "balance") {
+    const daysLeft = avg > 0 ? p.balance / avg : Infinity
+    const level = p.kind === "paystack" ? (String(p.extra["Next payroll"] ?? "").match(/GHS ([\d,]+)/) && p.balance < Number(String(p.extra["Next payroll"]).match(/GHS ([\d,]+)/)![1].replace(/,/g, "")) ? "warn" : "ok") : daysLeft <= p.criticalDays ? "critical" : daysLeft <= p.warnDays ? "warn" : "ok"
+    return { avg, daysLeft, used: null as number | null, level: level as "ok" | "warn" | "critical" }
+  }
+  if (p.mode === "quota") {
+    const used = p.limit ? p.balance / p.limit : 0
+    const bounce = parseFloat(String(p.extra["Bounce rate"] ?? "0"))
+    return { avg, daysLeft: Infinity, used, level: (used >= 0.95 || bounce > 5 ? "critical" : used >= 0.8 || bounce > 3 ? "warn" : "ok") as "ok" | "warn" | "critical" }
+  }
+  const used = p.limit ? p.balance / p.limit : 0
+  const today = new Date()
+  const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()
+  const projected = p.kind === "storage" ? null : p.balance + avg * (daysInMonth - today.getDate())
+  const daysLeft = p.kind === "storage" && p.limit ? (p.limit - p.balance) / Math.max(0.01, avg) : Infinity
+  const level = p.kind === "storage" ? (daysLeft <= p.criticalDays ? "critical" : daysLeft <= p.warnDays ? "warn" : "ok") : used >= 0.95 || (projected && p.limit && projected > p.limit) ? (used >= 0.95 ? "critical" : "warn") : used >= 0.8 ? "warn" : "ok"
+  return { avg, daysLeft, used, projected, level: level as "ok" | "warn" | "critical" }
+}
+export function heartbeatState(h: PulseSeed["heartbeats"][number]) {
+  if (!h.lastAt) return "late" as const
+  const due = Date.parse(h.lastAt) + (h.everyMin + h.graceMin) * MIN
+  return Date.now() > due ? ("late" as const) : ("ok" as const)
+}
+const expiryDays = (iso: string) => Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000)
+function riskLevel(d: PulseSeed) {
+  const open = d.findings.filter((f) => ["open", "in_progress", "fixed_pending_verify"].includes(f.status))
+  const crit = open.filter((f) => f.severity === "critical").length
+  const high = open.filter((f) => f.severity === "high").length
+  const overdue = open.filter((f) => Date.parse(f.dueAt) < Date.now()).length
+  return crit > 1 || (crit && overdue) ? "High" : crit || high > 3 ? "Elevated" : high || overdue ? "Guarded" : "Low"
+}
+
+// ── Public API ──────────────────────────────────────────────────────────────
+export const mockPulse = {
+  async overview() {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const open = d.findings.filter((f) => ["open", "in_progress", "fixed_pending_verify"].includes(f.status))
+    const week = d.oncall.find((w) => Date.parse(w.weekStart) <= Date.now() && Date.now() < Date.parse(w.weekStart) + 7 * 86_400_000) ?? d.oncall[0]
+    return clone({
+      services: d.services,
+      providers: d.providers.map((p) => ({ ...p, f: forecast(p) })),
+      lateJobs: d.heartbeats.filter((h) => heartbeatState(h) === "late"),
+      expiringSoon: d.expiries.filter((x) => expiryDays(x.expiresAt) <= 7).sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)),
+      alerts: d.alerts.filter((a) => a.status !== "closed").sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || b.lastAt.localeCompare(a.lastAt)),
+      findings: { open: open.length, critical: open.filter((f) => f.severity === "critical").length, high: open.filter((f) => f.severity === "high").length, overdue: open.filter((f) => Date.parse(f.dueAt) < Date.now()).length, mine: open.filter((f) => f.owner === s.constituentId).length },
+      activeBlocks: d.actions.filter((a) => a.mode !== "dry_run" && !a.liftedAt && a.expiresAt && Date.parse(a.expiresAt) > Date.now()).length,
+      blocked24h: d.alerts.filter((a) => a.kind === "security" && Date.now() - Date.parse(a.lastAt) < 86_400_000).reduce((n, a) => n + a.count, 0),
+      oncall: week,
+      deploys: d.deploys.slice(0, 4),
+      statusPost: d.statusPosts.find((p) => p.state !== "resolved") ?? null,
+      killSwitch: d.policy.killSwitch,
+      riskLevel: riskLevel(d),
+    })
+  },
+
+  // ── Services and status ──
+  async services() { await latency(); tech(requireAal2()); const d = load(); return clone({ services: d.services, maintenance: d.maintenance, posts: d.statusPosts }) },
+  async service(id: string) {
+    await latency()
+    tech(requireAal2())
+    const d = load()
+    const sv = d.services.find((x) => x.id === id)
+    if (!sv) throw new ApiError("Service not found", 404)
+    return clone({ service: sv, runbook: d.runbooks.find((r) => r.slug === sv.runbook) ?? null, alerts: d.alerts.filter((a) => a.serviceId === id), deploys: d.deploys.filter((x) => x.app === sv.app).slice(0, 5), maintenance: d.maintenance.filter((m) => m.serviceId === id) })
+  },
+  /** Demo: run the service's checks now (UMS recovers if it was restarted). */
+  async checkNow(id: string) {
+    await new Promise((r) => setTimeout(r, 700))
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const sv = d.services.find((x) => x.id === id)!
+    const restarted = d.alerts.some((a) => a.serviceId === id && a.notes.some((n) => /restart/i.test(n.text)))
+    if (sv.state === "down" && restarted) recover(d, sv, s.constituentId)
+    else { sv.latency = [...sv.latency.slice(1), sv.state === "down" ? null : Math.round(sv.latencyMs * (0.9 + Math.random() * 0.2))] }
+    save()
+    return clone(sv)
+  },
+  async postStatus(input: { title: string; state: "investigating" | "identified" | "monitoring" | "resolved"; services: string[]; body: string }, postId?: string) {
+    await latency()
+    const s = requireAal2()
+    if (!canTriage(s)) throw new ApiError("Responders, analysts and the lead post status updates", 403)
+    if (input.body.trim().length < 10) throw new ApiError("Write a short update people can understand", 422)
+    if (/\b(\d{1,3}\.){3}\d{1,3}\b|stack|exception|ECONN|postgres|redis|:\d{4}\b/i.test(input.body)) throw new ApiError("Keep technical details (addresses, errors, versions) off the status page", 422)
+    const d = load()
+    if (postId) {
+      const p = d.statusPosts.find((x) => x.id === postId)!
+      p.updates.push({ at: nowIso(), state: input.state, body: input.body.trim(), by: s.constituentId })
+      p.state = input.state
+    } else {
+      if (input.title.trim().length < 4) throw new ApiError("Give it a short title", 422)
+      d.statusPosts.unshift({ id: `sp-${++d.counters.post}`, title: input.title.trim(), state: input.state, services: input.services, body: input.body.trim(), at: nowIso(), by: s.constituentId, updates: [] })
+    }
+    save()
+    await audit(s.constituentId, "pulse.status_posted", input.title || postId || "", input.state)
+  },
+  async addMaintenance(input: { serviceId: string; startsAt: string; endsAt: string; message: string }) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer")) throw new ApiError("Not allowed", 403)
+    if (!input.startsAt || !input.endsAt || input.endsAt <= input.startsAt) throw new ApiError("The end must be after the start", 422)
+    if (input.message.trim().length < 10) throw new ApiError("Say what staff will see", 422)
+    const d = load()
+    d.maintenance.push({ id: `m-${Date.now().toString(36)}`, ...input, message: input.message.trim(), by: s.constituentId })
+    save()
+    await audit(s.constituentId, "pulse.maintenance_planned", d.services.find((x) => x.id === input.serviceId)?.name ?? "", `${input.startsAt} → ${input.endsAt}`)
+  },
+  async removeMaintenance(id: string) { await latency(); const s = requireAal2(); tech(s); const d = load(); d.maintenance = d.maintenance.filter((m) => m.id !== id); save() },
+
+  // ── Credits, quotas, renewals ──
+  async credits() { await latency(); tech(requireAal2()); const d = load(); return clone({ providers: d.providers.map((p) => ({ ...p, f: forecast(p) })), expiries: [...d.expiries].sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)) }) },
+  async recordTopup(id: string, units: number, amount: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    if (!(units > 0)) throw new ApiError("Enter how much was added", 422)
+    const d = load()
+    const p = d.providers.find((x) => x.id === id)!
+    p.balance += units
+    p.topups.unshift({ at: nowIso(), amount: amount || "—", units, by: s.constituentId })
+    p.readAt = nowIso()
+    for (const a of d.alerts) if (a.rule === "Credit low" && a.subject === p.name && a.status !== "closed") { a.status = "closed"; a.verdict = "true_positive"; a.notes.push({ at: nowIso(), by: s.constituentId, text: `Topped up ${units.toLocaleString()} ${p.unit}` }) }
+    save()
+    await audit(s.constituentId, "pulse.topup_recorded", p.name, `${units} ${p.unit} · ${amount}`)
+  },
+  async requestTopup(id: string, amount: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    if (!/^\d+(\.\d{1,2})?$/.test(amount)) throw new ApiError("Enter an amount like 600.00", 422)
+    const d = load()
+    const p = d.providers.find((x) => x.id === id)!
+    const ref = `FIN-SR-${Math.floor(1000 + Math.random() * 8999)}`
+    p.extra["Top-up requested"] = `${ref} · GHS ${Number(amount).toFixed(2)} · waiting for Finance`
+    save()
+    await audit(s.constituentId, "pulse.topup_requested", p.name, `${ref} GHS ${amount}`)
+    return ref
+  },
+  async saveThresholds(id: string, warnDays: number, criticalDays: number) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer")) throw new ApiError("Not allowed", 403)
+    if (criticalDays > warnDays) throw new ApiError("The critical level must be lower than the warning level", 422)
+    const d = load()
+    Object.assign(d.providers.find((x) => x.id === id)!, { warnDays, criticalDays })
+    save()
+  },
+  async addExpiry(input: { kind: PulseSeed["expiries"][number]["kind"]; name: string; owner: string; expiresAt: string; note: string }) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    if (input.name.trim().length < 3 || !input.expiresAt) throw new ApiError("Add a name and a date", 422)
+    const d = load()
+    d.expiries.push({ id: `x-${Date.now().toString(36)}`, ...input, name: input.name.trim(), expiresAt: new Date(`${input.expiresAt}T12:00:00`).toISOString(), source: "manual", link: null })
+    save()
+  },
+  async renewExpiry(id: string, newDate: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const x = d.expiries.find((e) => e.id === id)!
+    if (!newDate || new Date(`${newDate}T12:00:00`).getTime() <= Date.parse(x.expiresAt)) throw new ApiError("Choose a date after the current expiry", 422)
+    x.expiresAt = new Date(`${newDate}T12:00:00`).toISOString()
+    x.note = `Renewed by ${firstName(s.constituentId)} on ${new Date().toLocaleDateString("en-GB")}`
+    save()
+    await audit(s.constituentId, "pulse.expiry_renewed", x.name, newDate)
+  },
+
+  // ── Jobs and backups ──
+  async jobs() { await latency(); tech(requireAal2()); const d = load(); return clone({ heartbeats: d.heartbeats.map((h) => ({ ...h, state: heartbeatState(h) })), queues: d.queues, failed: d.failedJobs, drills: d.drills, integrity: d.integrity }) },
+  async retryJob(id: string) {
+    await new Promise((r) => setTimeout(r, 600))
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const j = d.failedJobs.find((x) => x.id === id)
+    if (!j) return
+    if (!j.safeRetry) throw new ApiError("This job isn't marked safe to retry (it may send something twice). Fix the cause first.", 409)
+    d.failedJobs = d.failedJobs.filter((x) => x.id !== id)
+    const q = d.queues.find((x) => x.name === j.queue)
+    if (q) { q.failed = Math.max(0, q.failed - 1); q.waiting += 1 }
+    save()
+    await audit(s.constituentId, "pulse.job_retried", j.name, j.queue)
+  },
+  async recordDrill(minutes: number, ok: boolean, note: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    if (!(minutes > 0)) throw new ApiError("How long did the restore take?", 422)
+    const d = load()
+    d.drills.unshift({ id: `d-${Date.now().toString(36)}`, at: nowIso(), by: s.constituentId, minutes, ok, note: note.trim() })
+    save()
+    await audit(s.constituentId, "pulse.restore_drill", ok ? "passed" : "failed", `${minutes} min`)
+  },
+  async runHeartbeat(key: string) {
+    await new Promise((r) => setTimeout(r, 900))
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const h = d.heartbeats.find((x) => x.key === key)!
+    if (key === "studio-social-stats") {
+      const tok = d.expiries.find((x) => x.name.includes("TikTok"))
+      if (tok && expiryDays(tok.expiresAt) < 30) { h.data = { Last: `Manual run by ${firstName(s.constituentId)}: Instagram ok, TikTok still failing (token)` } }
+    }
+    h.lastAt = nowIso()
+    for (const a of d.alerts) if (a.rule === "Missed job" && a.subject === key && a.status !== "closed") { a.status = "closed"; a.verdict = "true_positive"; a.notes.push({ at: nowIso(), by: s.constituentId, text: "Ran by hand; checked in" }) }
+    save()
+    return clone(h)
+  },
+
+  // ── Releases ──
+  async releases() { await latency(); tech(requireAal2()); const d = load(); return clone({ deploys: d.deploys, errors: d.errors, slow: d.slow }) },
+
+  // ── Assets ──
+  async assets() { await latency(); tech(requireAal2()); return clone(load().assets) },
+  async addAsset(input: { type: PulseSeed["assets"][number]["type"]; name: string; owner: string; criticality: PulseSeed["assets"][number]["criticality"]; exposure: "internet" | "internal"; dataHeld: string[] }) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Analysts and the lead manage assets", 403)
+    if (input.name.trim().length < 3) throw new ApiError("Name the asset", 422)
+    const d = load()
+    if (d.assets.some((a) => a.type === input.type && a.name.toLowerCase() === input.name.trim().toLowerCase())) throw new ApiError("That asset is already listed", 409)
+    d.assets.push({ id: `a-${Date.now().toString(36)}`, ...input, name: input.name.trim(), verifiedAt: input.type === "third_party" ? null : null, verifyMethod: null })
+    save()
+    await audit(s.constituentId, "pulse.asset_added", input.name.trim(), input.type)
+  },
+  /** Demo: the DNS record or file is "found" so scanning can start. */
+  async verifyAsset(id: string) {
+    await new Promise((r) => setTimeout(r, 900))
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const a = d.assets.find((x) => x.id === id)!
+    if (a.type === "third_party") throw new ApiError("Third parties are never scanned; track them in the admin accounts register", 422)
+    a.verifiedAt = nowIso()
+    a.verifyMethod = a.type === "repo" ? "github_app" : a.type === "host" ? "well_known" : a.type === "cloud" ? "manual" : "dns_txt"
+    save()
+    await audit(s.constituentId, "pulse.asset_verified", a.name, a.verifyMethod)
+  },
+
+  // ── Findings ──
+  async findings() {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const all = has(s, "pulse.lead", "pulse.analyst", "pulse.responder")
+    return clone(d.findings.filter((f) => all || f.owner === s.constituentId).map((f) => ({ ...f, asset: d.assets.find((a) => a.id === f.assetId)?.name ?? "" })))
+  },
+  async finding(id: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const f = d.findings.find((x) => x.id === id)
+    if (!f) throw new ApiError("Not found", 404)
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.responder") && f.owner !== s.constituentId) throw new ApiError("This finding belongs to another team", 403)
+    return clone({ ...f, asset: d.assets.find((a) => a.id === f.assetId) ?? null })
+  },
+  async updateFinding(id: string, patch: { status?: "open" | "in_progress" | "fixed_pending_verify"; owner?: string; note?: string; rotated?: boolean }) {
+    await latency()
+    const s = requireAal2()
+    const d = load()
+    const f = d.findings.find((x) => x.id === id)!
+    const own = f.owner === s.constituentId
+    if (!own && !has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Only the owner, an analyst or the lead can update it", 403)
+    if (["closed", "false_positive"].includes(f.status)) throw new ApiError("It's closed. It reopens automatically if a scan finds it again.", 409)
+    if (patch.status === "fixed_pending_verify" && f.kind === "secret" && !patch.rotated && !f.events.some((e) => e.text.includes("rotated"))) throw new ApiError("Rotate the secret first and tick \"rotated\". Removing it from the code isn't enough.", 422)
+    if (patch.rotated) f.events.push({ at: nowIso(), by: s.constituentId, text: "Secret rotated at the provider" })
+    if (patch.owner && patch.owner !== f.owner) { f.events.push({ at: nowIso(), by: s.constituentId, text: `Owner changed to ${nameOf(patch.owner)}` }); f.owner = patch.owner; notify(patch.owner, { title: `${f.ref} is now yours`, body: f.title, href: `/findings/${f.id}`, tone: "info" }) }
+    if (patch.status && patch.status !== f.status) { f.status = patch.status; f.events.push({ at: nowIso(), by: s.constituentId, text: patch.status === "fixed_pending_verify" ? "Marked fixed: waiting for the verify scan" : patch.status === "in_progress" ? "Started work" : "Reopened" }) }
+    if (patch.note?.trim()) f.events.push({ at: nowIso(), by: s.constituentId, text: patch.note.trim() })
+    save()
+    await audit(s.constituentId, "pulse.finding_updated", f.ref, JSON.stringify(patch))
+  },
+  /** Demo verify scan: a finding marked fixed closes; anything else is still found. */
+  async verifyScan(id: string) {
+    await new Promise((r) => setTimeout(r, 1200))
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const f = d.findings.find((x) => x.id === id)!
+    f.lastSeen = nowIso()
+    if (f.status === "fixed_pending_verify") {
+      f.status = "closed"
+      const daysTaken = Math.max(1, Math.round((Date.now() - Date.parse(f.firstSeen)) / 86_400_000))
+      f.events.push({ at: nowIso(), by: "system", text: `Verify scan clean: closed in ${daysTaken} day${daysTaken > 1 ? "s" : ""}${Date.now() <= Date.parse(f.dueAt) ? ", within deadline" : ", after the deadline"}` })
+      save()
+      return { closed: true }
+    }
+    f.events.push({ at: nowIso(), by: "system", text: "Verify scan: still present" })
+    save()
+    return { closed: false }
+  },
+  async createIssue(id: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const f = d.findings.find((x) => x.id === id)!
+    if (f.issue) return f.issue
+    f.issue = 300 + Math.floor(Math.random() * 99)
+    f.events.push({ at: nowIso(), by: s.constituentId, text: `GitHub issue #${f.issue} created` })
+    save()
+    return f.issue
+  },
+  async acceptRisk(id: string, input: { reason: string; control: string; days: number }) {
+    await latency()
+    const s = requireAal2()
+    requireRole(s, "pulse.lead")
+    const d = load()
+    const f = d.findings.find((x) => x.id === id)!
+    if (f.owner === s.constituentId) throw new ApiError("You own this finding, so someone else must accept the risk", 403, "SOD_SELF")
+    if (input.reason.trim().length < 10 || input.control.trim().length < 5) throw new ApiError("Give the reason and what reduces the risk meanwhile", 422)
+    if (!(input.days > 0 && input.days <= 180)) throw new ApiError("Risk acceptance lasts at most 180 days", 422)
+    if (f.severity === "critical") throw new ApiError("Critical risks also need the Executive Director (demo: not available here)", 422)
+    requireStepUp(s)
+    f.status = "risk_accepted"
+    f.risk = { reason: input.reason.trim(), control: input.control.trim(), expiresAt: new Date(Date.now() + input.days * 86_400_000).toISOString(), approvedBy: s.constituentId }
+    f.events.push({ at: nowIso(), by: s.constituentId, text: `Risk accepted for ${input.days} days: ${input.reason.trim()}` })
+    save()
+    notify(f.owner, { title: `Risk accepted: ${f.ref}`, body: `Until ${f.risk.expiresAt.slice(0, 10)}`, href: `/findings/${f.id}`, tone: "warn" })
+    await audit(s.constituentId, "pulse.risk_accepted", f.ref, `${input.days} days`, input.reason.trim())
+  },
+  async falsePositive(id: string, reason: string) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Analysts and the lead mark false positives", 403)
+    const d = load()
+    const f = d.findings.find((x) => x.id === id)!
+    if (f.owner === s.constituentId) throw new ApiError("You own this finding, so someone else must mark it", 403, "SOD_SELF")
+    if (reason.trim().length < 10) throw new ApiError("Explain why it isn't a real problem", 422)
+    f.status = "false_positive"
+    f.events.push({ at: nowIso(), by: s.constituentId, text: `False positive: ${reason.trim()}` })
+    save()
+    await audit(s.constituentId, "pulse.false_positive", f.ref, null, reason.trim())
+  },
+  async addManualFinding(input: { title: string; severity: Severity; assetId: string; location: string; impact: string; fix: string; owner: string; source: string }) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Analysts and the lead add findings", 403)
+    if (input.title.trim().length < 6 || input.impact.trim().length < 10) throw new ApiError("Add a title and what it means", 422)
+    const d = load()
+    const n = ++d.counters.finding
+    const due = new Date(Date.now() + d.policy.sla[input.severity] * 86_400_000).toISOString()
+    const f: Finding = { id: `f-${n}`, ref: `PUL-${String(n).padStart(3, "0")}`, title: input.title.trim(), kind: "manual", severity: input.severity, severityReason: `Set by ${firstName(s.constituentId)} (${input.source})`, status: "open", sources: [input.source], assetId: input.assetId, location: input.location.trim(), cve: [], cwe: [], owner: input.owner, dueAt: due, firstSeen: nowIso(), lastSeen: nowIso(), impact: input.impact.trim(), fix: input.fix.trim(), issue: null, regressions: 0, risk: null, events: [{ at: nowIso(), by: s.constituentId, text: `Added from ${input.source}` }] }
+    d.findings.unshift(f)
+    save()
+    notify(input.owner, { title: `New finding for you: ${f.ref}`, body: f.title, href: `/findings/${f.id}`, tone: input.severity === "critical" || input.severity === "high" ? "bad" : "warn" })
+    return f.id
+  },
+
+  // ── Alerts and actions ──
+  async alerts() { await latency(); const s = requireAal2(); tech(s); const d = load(); return clone(d.alerts.sort((a, b) => b.lastAt.localeCompare(a.lastAt))) },
+  async alert(id: string) {
+    await latency()
+    tech(requireAal2())
+    const d = load()
+    const a = d.alerts.find((x) => x.id === id)
+    if (!a) throw new ApiError("Not found", 404)
+    const runbook = a.serviceId ? d.runbooks.find((r) => r.slug === d.services.find((x) => x.id === a.serviceId)?.runbook) ?? null : a.rule === "Credit low" ? d.runbooks.find((r) => r.slug === "sms-down") ?? null : null
+    return clone({ alert: a, actions: d.actions.filter((x) => x.alertId === id), runbook, rule: d.rules.find((r) => r.key === a.rule) ?? null })
+  },
+  async ackAlert(id: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const a = d.alerts.find((x) => x.id === id)!
+    if (a.status === "new") { a.status = "acknowledged"; a.ackBy = s.constituentId; a.ackAt = nowIso() }
+    save()
+  },
+  async noteAlert(id: string, text: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    if (text.trim().length < 2) throw new ApiError("Write a note", 422)
+    const d = load()
+    d.alerts.find((x) => x.id === id)!.notes.push({ at: nowIso(), by: s.constituentId, text: text.trim() })
+    save()
+  },
+  async closeAlert(id: string, verdict: "true_positive" | "benign" | "false_positive", note: string) {
+    await latency()
+    const s = requireAal2()
+    if (!canTriage(s) && !has(s, "pulse.engineer")) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const a = d.alerts.find((x) => x.id === id)!
+    if (a.kind === "health" && a.serviceId) { const sv = d.services.find((x) => x.id === a.serviceId)!; if (sv.state === "down") throw new ApiError(`${sv.name} is still down. It closes itself when the checks pass.`, 409) }
+    a.status = "closed"; a.verdict = verdict
+    if (!a.ackBy) { a.ackBy = s.constituentId; a.ackAt = nowIso() }
+    if (note.trim()) a.notes.push({ at: nowIso(), by: s.constituentId, text: note.trim() })
+    save()
+    await audit(s.constituentId, "pulse.alert_closed", a.title, verdict, note.trim() || null)
+  },
+  async actions() { await latency(); tech(requireAal2()); const d = load(); return clone(d.actions.sort((a, b) => b.startsAt.localeCompare(a.startsAt))) },
+  async lift(id: string, note: string) {
+    await latency()
+    const s = requireAal2()
+    if (!canTriage(s)) throw new ApiError("Responders, analysts and the lead lift blocks", 403)
+    const d = load()
+    const a = d.actions.find((x) => x.id === id)!
+    if (a.liftedAt) return
+    a.liftedAt = nowIso(); a.liftedBy = s.constituentId; a.liftNote = note.trim() || null
+    save()
+    notifyRole("pulse.lead", { title: `Block lifted: ${a.subject}`, body: `${nameOf(s.constituentId)}${note.trim() ? `: ${note.trim()}` : ""}`, href: "/blocks", tone: "info" }, s.constituentId)
+    await audit(s.constituentId, "pulse.block_lifted", a.subject, a.kind, note.trim() || null)
+  },
+  async extend(id: string, hours: number) {
+    await latency()
+    const s = requireAal2()
+    if (!canTriage(s)) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const a = d.actions.find((x) => x.id === id)!
+    if (a.kind !== "ip_block") throw new ApiError("Only address blocks can be extended", 409)
+    if (hours > d.policy.maxBlockHours) throw new ApiError(`Blocks last at most ${d.policy.maxBlockHours} hours`, 422)
+    a.expiresAt = new Date(Math.max(Date.now(), Date.parse(a.expiresAt ?? nowIso())) + hours * 3_600_000).toISOString()
+    a.reason += ` · extended ${hours} h by ${firstName(s.constituentId)}`
+    save()
+  },
+  /** Human actions. IP blocks need a triage role; the rest also need the approval PIN. */
+  async takeAction(kind: Action["kind"], subject: string, reason: string, hours = 1) {
+    await latency()
+    const s = requireAal2()
+    const d = load()
+    if (reason.trim().length < 5) throw new ApiError("Say why", 422)
+    if (kind === "ip_block") {
+      if (!canTriage(s)) throw new ApiError("Not allowed", 403)
+      if (!/^(\d{1,3}\.){3}\d{1,3}(\/(2[4-9]|3[0-2]))?$/.test(subject.trim())) throw new ApiError("Enter an IPv4 address or a range no wider than /24", 422)
+      if (hours > d.policy.maxBlockHours) throw new ApiError(`Blocks last at most ${d.policy.maxBlockHours} hours`, 422)
+      if (d.policy.allowlist.some((a) => sameNet(a.cidr, subject.trim()))) throw new ApiError("That address is on the allowlist (office or internal). Remove it from the allowlist first.", 409)
+    } else {
+      if (!has(s, "pulse.lead", "pulse.responder")) throw new ApiError("Only the lead or the on-call responder can do this", 403)
+      requireStepUp(s)
+    }
+    const a: Action = { id: `ac-${Date.now().toString(36)}`, kind, mode: "human", subject: subject.trim(), reason: reason.trim(), rule: null, alertId: null, by: s.constituentId, startsAt: nowIso(), expiresAt: kind === "ip_block" ? new Date(Date.now() + hours * 3_600_000).toISOString() : null, liftedBy: null, liftedAt: null, liftNote: null }
+    d.actions.unshift(a)
+    save()
+    notifyRole("pulse.lead", { title: `${ACTION_LABEL[kind]}: ${subject.trim()}`, body: `${nameOf(s.constituentId)}: ${reason.trim()}`, href: "/blocks", tone: "warn" }, s.constituentId)
+    await audit(s.constituentId, `pulse.action.${kind}`, subject.trim(), kind === "ip_block" ? `${hours} h` : null, reason.trim())
+    return a
+  },
+
+  // ── Rules and policy ──
+  async rules() { await latency(); tech(requireAal2()); const d = load(); return clone({ rules: d.rules, policy: d.policy }) },
+  async setRuleMode(id: string, mode: "off" | "dry_run" | "alert" | "auto") {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Analysts and the lead change rules", 403)
+    const d = load()
+    const r = d.rules.find((x) => x.id === id)!
+    if (mode === "auto") {
+      if (!r.autoActions.length) throw new ApiError("This rule has no automatic action; it can only alert", 422)
+      if (!r.pendingAuto) { r.pendingAuto = s.constituentId; save(); await audit(s.constituentId, "pulse.rule_auto_requested", r.key, null); return "requested" as const }
+      if (r.pendingAuto === s.constituentId) throw new ApiError("You asked for this. A second person (the lead or another analyst) must approve switching it to automatic.", 403, "SOD_SELF")
+      requireRole(s, "pulse.lead")
+      requireStepUp(s)
+      r.pendingAuto = null
+    }
+    r.mode = mode
+    if (mode !== "auto") r.pendingAuto = null
+    save()
+    notifyRole("pulse.lead", { title: `Rule ${r.key} is now ${mode.replace("_", " ")}`, body: `${nameOf(s.constituentId)} · ${r.title}`, href: "/settings?tab=rules", tone: "info" }, s.constituentId)
+    await audit(s.constituentId, "pulse.rule_mode", r.key, mode)
+    return "changed" as const
+  },
+  async savePolicy(patch: { sla?: Record<Severity, number>; maxAccountLocks?: number; maxBlockHours?: number; allowlist?: { cidr: string; label: string }[] }, reason: string) {
+    await latency()
+    const s = requireAal2()
+    requireRole(s, "pulse.lead")
+    if (reason.trim().length < 5) throw new ApiError("Say why the policy is changing", 422)
+    if (patch.sla && Object.values(patch.sla).some((n) => !(n >= 1 && n <= 365))) throw new ApiError("Deadlines must be between 1 and 365 days", 422)
+    if (patch.maxBlockHours !== undefined && !(patch.maxBlockHours >= 1 && patch.maxBlockHours <= 24)) throw new ApiError("Automatic blocks can last 1 to 24 hours", 422)
+    if (patch.allowlist?.some((a) => !/^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(a.cidr) || a.label.trim().length < 2)) throw new ApiError("Each allowlist entry needs a range like 154.160.24.0/29 and a label", 422)
+    requireStepUp(s)
+    const d = load()
+    Object.assign(d.policy, patch, { version: d.policy.version + 1, changedBy: s.constituentId, changedAt: nowIso() })
+    save()
+    notifyRole("pulse.analyst", { title: "Pulse policy changed", body: `${nameOf(s.constituentId)}: ${reason.trim()}`, href: "/settings", tone: "info" })
+    await audit(s.constituentId, "pulse.policy_changed", `v${d.policy.version}`, Object.keys(patch).join(", "), reason.trim())
+  },
+  async setKillSwitch(on: boolean, reason: string) {
+    await latency()
+    const s = requireAal2()
+    requireRole(s, "pulse.lead")
+    if (reason.trim().length < 5) throw new ApiError("Say why", 422)
+    requireStepUp(s)
+    const d = load()
+    d.policy.killSwitch = on
+    save()
+    notifyRole("pulse.responder", { title: on ? "Automatic blocking is OFF" : "Automatic blocking is back on", body: `${nameOf(s.constituentId)}: ${reason.trim()}`, href: "/blocks", tone: on ? "warn" : "good" })
+    await audit(s.constituentId, "pulse.kill_switch", on ? "on" : "off", null, reason.trim())
+  },
+
+  // ── Devices ──
+  async devices() { await latency(); const s = requireAal2(); tech(s); return clone(load().devices) },
+  async markLost(id: string, reason: string) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.responder", "pulse.analyst")) throw new ApiError("Not allowed", 403)
+    requireStepUp(s)
+    const d = load()
+    const dv = d.devices.find((x) => x.id === id)!
+    dv.lostAt = nowIso()
+    d.actions.unshift({ id: `ac-${Date.now().toString(36)}`, kind: "revoke_device", mode: "human", subject: `${dv.name} (${nameOf(dv.owner)})`, reason: reason.trim() || "Reported lost", rule: null, alertId: null, by: s.constituentId, startsAt: nowIso(), expiresAt: null, liftedBy: null, liftedAt: null, liftNote: null })
+    save()
+    notify(dv.owner, { title: `${dv.name} was signed out of every YPF app`, body: "Reported lost. Sign in again on a trusted device.", href: null, tone: "warn" })
+    await audit(s.constituentId, "pulse.device_lost", dv.name, dv.apps.join(", "), reason.trim() || null)
+  },
+  async remindDevice(id: string) {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const dv = d.devices.find((x) => x.id === id)!
+    notify(dv.owner, { title: `Please check your ${dv.kind}`, body: `${dv.name}: ${dv.check?.failed.join("; ") || "its security check is due"}. Open My profile → My devices in your YPF app.`, href: null, tone: "info" })
+  },
+
+  // ── On-call, runbooks, access ──
+  async oncall() { await latency(); tech(requireAal2()); const d = load(); return clone({ weeks: d.oncall, runbooks: d.runbooks }) },
+  async setWeek(weekStart: string, primary: string, backup: string) {
+    await latency()
+    const s = requireAal2()
+    requireRole(s, "pulse.lead")
+    if (primary === backup) throw new ApiError("Primary and backup must be different people", 422)
+    const d = load()
+    const w = d.oncall.find((x) => x.weekStart === weekStart)!
+    Object.assign(w, { primary, backup })
+    save()
+    notify(primary, { title: "You're on call", body: `Week of ${new Date(weekStart).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, href: "/oncall", tone: "info" })
+  },
+  async saveRunbook(slug: string, title: string, steps: string[]) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer")) throw new ApiError("Not allowed", 403)
+    if (title.trim().length < 4 || !steps.filter((x) => x.trim()).length) throw new ApiError("Add a title and at least one step", 422)
+    const d = load()
+    const r = d.runbooks.find((x) => x.slug === slug)
+    const clean = steps.map((x) => x.trim()).filter(Boolean)
+    if (r) Object.assign(r, { title: title.trim(), steps: clean, updatedBy: s.constituentId, updatedAt: nowIso() })
+    else d.runbooks.push({ slug: title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), title: title.trim(), services: [], steps: clean, updatedBy: s.constituentId, updatedAt: nowIso() })
+    save()
+  },
+  async access() { await latency(); tech(requireAal2()); const d = load(); return clone({ accounts: d.adminAccounts, leavers: d.leavers }) },
+  async setAccount(id: string, patch: { mfa?: "on" | "off" | "unknown"; holders?: string[] }) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const a = d.adminAccounts.find((x) => x.id === id)!
+    Object.assign(a, patch, { reviewedAt: nowIso() })
+    save()
+    await audit(s.constituentId, "pulse.admin_account_reviewed", `${a.system} · ${a.account}`, JSON.stringify(patch))
+  },
+  async tickLeaver(id: string, index: number, done: boolean) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const l = d.leavers.find((x) => x.id === id)!
+    Object.assign(l.items[index], { done, by: done ? s.constituentId : null, at: done ? nowIso() : null })
+    l.closedAt = l.items.every((i) => i.done) ? nowIso() : null
+    save()
+  },
+
+  // ── Board summary ──
+  async summaries() {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder", "pulse.board_viewer")) throw new ApiError("Not allowed", 403)
+    const d = load()
+    const month = new Date().toISOString().slice(0, 7)
+    const list = has(s, "pulse.board_viewer") && !has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder") ? d.summaries.filter((x) => x.publishedAt) : d.summaries
+    const draft = d.summaries.find((x) => x.month === month) ?? draftSummary(d, month)
+    return clone({ list, current: has(s, "pulse.board_viewer") && !isLead(s) && !draft.publishedAt ? null : draft })
+  },
+  async publishSummary(text: string) {
+    await latency()
+    const s = requireAal2()
+    requireRole(s, "pulse.lead")
+    if (text.trim().length < 80) throw new ApiError("The summary is too short for the board", 422)
+    requireStepUp(s)
+    const d = load()
+    const month = new Date().toISOString().slice(0, 7)
+    const draft = draftSummary(d, month)
+    d.summaries = [{ ...draft, text: text.trim(), publishedBy: s.constituentId, publishedAt: nowIso() }, ...d.summaries.filter((x) => x.month !== month)]
+    save()
+    for (const u of DEMO_USERS.filter((x) => x.roles.includes("pulse.board_viewer"))) notify(u.constituentId, { title: `YPF Pulse summary for ${monthName(month)}`, body: `Risk level: ${draft.riskLevel}`, href: "/summary", tone: "info" })
+    await audit(s.constituentId, "pulse.summary_published", month, draft.riskLevel)
+  },
+
+  // ── Platform bits used by the shell ──
+  async tasks(): Promise<PulseTask[]> {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) return []
+    const d = load()
+    const out: PulseTask[] = []
+    for (const a of d.alerts.filter((x) => x.status === "new")) out.push({ id: a.id, kind: "ALERT", title: a.title, detail: a.kind === "health" ? "Health alert: acknowledge it" : "Security alert: triage it", href: `/alerts/${a.id}`, at: a.lastAt, tone: a.severity === "critical" || a.severity === "high" ? "bad" : "warn" })
+    for (const f of d.findings.filter((x) => x.owner === s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) - Date.now() < 3 * 86_400_000)) out.push({ id: f.id, kind: "FINDING", title: `${f.ref}: ${f.title}`, detail: Date.parse(f.dueAt) < Date.now() ? "Overdue" : `Due ${new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, href: `/findings/${f.id}`, at: f.dueAt, tone: "warn" })
+    if (has(s, "pulse.lead", "pulse.analyst")) for (const l of d.leavers.filter((x) => !x.closedAt)) out.push({ id: l.id, kind: "LEAVER", title: `Leaver: ${l.person}`, detail: `${l.items.filter((i) => !i.done).length} access items to close`, href: "/access", at: l.lastDay, tone: "info" })
+    return out
+  },
+  async notifications() { return myNotifications() },
+  async markNotificationsRead(ids?: string[]) { await markRead(ids); save() },
+  async auditLog() { await latency(); const s = requireAal2(); if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Not allowed", 403); return auditLog() },
+  async search() {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) return []
+    const d = load()
+    return clone([
+      ...d.services.map((x) => ({ id: x.id, kind: "service" as const, title: x.name, ref: x.state, href: `/services/${x.id}` })),
+      ...d.findings.map((x) => ({ id: x.id, kind: "finding" as const, title: `${x.ref} ${x.title}`, ref: x.severity, href: `/findings/${x.id}` })),
+      ...d.alerts.map((x) => ({ id: x.id, kind: "alert" as const, title: x.title, ref: x.status, href: `/alerts/${x.id}` })),
+    ])
+  },
+  async askGtai(question: string): Promise<{ text: string; rows?: [string, string][]; links?: { label: string; href: string }[]; followUps?: string[] }> {
+    await latency()
+    const s = requireAal2()
+    tech(s)
+    const d = load()
+    const q = question.toLowerCase()
+    if (/down|up\b|status|outage|working/.test(q)) {
+      const bad = d.services.filter((x) => x.state !== "up")
+      return { text: bad.length ? `**${bad.length} service${bad.length > 1 ? "s need" : " needs"} attention.** Everything else is up.` : "**Everything is up.**", rows: bad.map((x) => [x.name, x.state === "down" ? `Down since ${new Date(x.since).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : x.state === "degraded" ? `Slow: ${x.latencyMs.toLocaleString()} ms` : "Maintenance"]), links: bad.map((x) => ({ label: x.name, href: `/services/${x.id}` })), followUps: ["Who's on call?", "What changed today?"] }
+    }
+    if (/sms|credit|balance|quota|run out|email/.test(q)) {
+      const rows = d.providers.map((p) => { const f = forecast(p); return [p.name, p.mode === "balance" && Number.isFinite(f.daysLeft) ? `${Math.floor(f.daysLeft)} days left` : f.used !== null ? `${Math.round((f.used ?? 0) * 100)}% used` : "ok"] as [string, string] })
+      return { text: "Here's where credits and quotas stand. **SMS is the one to watch**: about a week left and the contract ends in 3 days.", rows, links: [{ label: "Credits and renewals", href: "/credits" }], followUps: ["What expires soon?"] }
+    }
+    if (/on.?call|who.*(call|duty)/.test(q)) {
+      const w = d.oncall.find((x) => Date.parse(x.weekStart) <= Date.now() && Date.now() < Date.parse(x.weekStart) + 7 * 86_400_000) ?? d.oncall[0]
+      return { text: `**${nameOf(w.primary)}** is on call this week; **${nameOf(w.backup)}** is the backup.`, links: [{ label: "On-call rota", href: "/oncall" }] }
+    }
+    if (/finding|vulnerab|weakness|fix|overdue|mine/.test(q)) {
+      const open = d.findings.filter((f) => ["open", "in_progress", "fixed_pending_verify"].includes(f.status) && (has(s, "pulse.lead", "pulse.analyst", "pulse.responder") || f.owner === s.constituentId)).sort((a, b) => a.dueAt.localeCompare(b.dueAt))
+      return { text: `**${open.length} open finding${open.length === 1 ? "" : "s"}.** Here are the most urgent:`, rows: open.slice(0, 5).map((f) => [`${f.ref} ${f.title}`, `${f.severity} · due ${new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`]), links: [{ label: "All findings", href: "/findings" }] }
+    }
+    if (/expir|renew|certificate|token/.test(q)) {
+      const soon = [...d.expiries].sort((a, b) => a.expiresAt.localeCompare(b.expiresAt)).slice(0, 5)
+      return { text: "Next to expire:", rows: soon.map((x) => [x.name, `${expiryDays(x.expiresAt)} days`]), links: [{ label: "Expiry calendar", href: "/credits#expiries" }] }
+    }
+    if (/changed|deploy|release/.test(q)) return { text: "Latest releases:", rows: d.deploys.slice(0, 5).map((x) => [`${x.app} · ${x.version}`, `${nameOf(x.actor)} · ${new Date(x.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`]), links: [{ label: "Releases", href: "/releases" }] }
+    if (/attack|block|blocked/.test(q)) {
+      const active = d.actions.filter((a) => a.mode !== "dry_run" && !a.liftedAt && a.expiresAt && Date.parse(a.expiresAt) > Date.now())
+      return { text: `**${active.length} active block${active.length === 1 ? "" : "s"}.** Automatic blocking is ${d.policy.killSwitch ? "**off** (kill switch)" : "on"}.`, rows: active.map((a) => [a.subject, a.reason]), links: [{ label: "Blocks", href: "/blocks" }] }
+    }
+    return { text: "I can tell you what's down, how credits and quotas stand, who's on call, your open findings, what expires soon, what was released, and what's been blocked. I explain; I never change anything.", followUps: ["What's down?", "How's the SMS credit?", "What are my findings?", "Who's on call?"] }
+  },
+}
+
+const sevRank = (s: Severity) => ({ critical: 0, high: 1, medium: 2, low: 3 })[s]
+const monthName = (m: string) => new Date(`${m}-01T12:00:00`).toLocaleDateString("en-GB", { month: "long", year: "numeric" })
+
+function recover(d: PulseSeed, sv: Service, by: string) {
+  sv.state = "up"; sv.since = nowIso(); sv.latencyMs = 610
+  sv.latency = [...sv.latency.slice(1), 610]
+  sv.checks = sv.checks.map((c) => (c.kind === "http" ? { ...c, ok: true, detail: "200 in 610 ms" } : c))
+  for (const a of d.alerts.filter((x) => x.serviceId === sv.id && x.status !== "closed")) { a.status = "closed"; a.verdict = "true_positive"; a.notes.push({ at: nowIso(), by: "system", text: `${sv.name} recovered: 2 checks passed` }) }
+  const post = d.statusPosts.find((p) => p.services.includes(sv.id) && p.state !== "resolved")
+  void post
+  notifyRole("pulse.responder", { title: `${sv.name} is back up`, body: `Recovered after a restart by ${firstName(by)}`, href: `/services/${sv.id}`, tone: "good" })
+}
+
+function sameNet(cidr: string, ip: string) {
+  const [base, bits] = cidr.split("/")
+  const toN = (x: string) => x.split(".").reduce((n, o) => n * 256 + Number(o), 0)
+  const mask = Number(bits ?? 32)
+  const target = ip.split("/")[0]
+  const span = 2 ** (32 - mask)
+  return Math.floor(toN(target) / span) === Math.floor(toN(base) / span)
+}
+
+function draftSummary(d: PulseSeed, month: string): BoardSummary {
+  const open = d.findings.filter((f) => ["open", "in_progress", "fixed_pending_verify"].includes(f.status))
+  const closedOnTime = d.findings.filter((f) => f.status === "closed")
+  const uptime = (d.services.reduce((n, s) => n + s.days.reduce((a, b) => a + b, 0) / s.days.length, 0) / d.services.length).toFixed(2)
+  const blocked = d.alerts.filter((a) => a.kind === "security").reduce((n, a) => n + a.count, 0) + 1240
+  const level = riskLevel(d) as "Low" | "Guarded" | "Elevated" | "High"
+  const metrics = { uptime: `${uptime}%`, outages: d.alerts.filter((a) => a.rule === "Down").length, criticalOpen: open.filter((f) => f.severity === "critical").length, highOpen: open.filter((f) => f.severity === "high").length, onTime: `${closedOnTime.length ? 100 : 0}%`, blocked, incidents: 0, devices: `${Math.round((d.devices.filter((x) => x.check?.passed && Date.parse(x.check.expiresAt) > Date.now() && !x.lostAt).length / d.devices.filter((x) => !x.lostAt).length) * 100)}%` }
+  const text = `YPF's systems were up ${metrics.uptime} of the time in ${monthName(month)}. UMS had a short outage this week; the team was alerted within 2 minutes and staff were kept informed on the status page.\n\n${metrics.criticalOpen} critical and ${metrics.highOpen} high-risk weaknesses are open, all with an owner and a deadline. The critical one is an old test key found in our code, which is being replaced. Overall risk level: **${level}**.\n\n${blocked.toLocaleString()} automated attack attempts were blocked without anyone being affected. ${metrics.devices} of staff devices used for YPF work pass their security check.\n\n**What we need from the board:** approve the budget for an external security test in Q1, and remind staff to register their phones.`
+  return { month, riskLevel: level, metrics, text, publishedBy: null, publishedAt: null }
+}
