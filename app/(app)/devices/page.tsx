@@ -2,7 +2,7 @@
 
 /**
  * Devices used for YPF work. Staff register and check their own devices from
- * their own app (My profile → My devices); the technical team sees the list
+ * their own app (Settings → Security → My devices); the technical team sees the list
  * here, reminds people, and signs a lost device out of every YPF app.
  */
 import { useState } from "react"
@@ -40,7 +40,7 @@ export default function DevicesPage() {
   const passing = active.filter((d) => stateOf(d) === "ok").length
   return (
     <>
-      <PageHeader title="Devices" description="Laptops, phones and tablets used for YPF work. Staff register and check their own from My profile → My devices in their app; a check lasts 90 days." />
+      <PageHeader title="Devices" description="Laptops, phones and tablets used for YPF work. Staff register and check their own from Settings → Security → My devices in their app; a check lasts 90 days." />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Stat label="Passing" value={`${Math.round((passing / Math.max(1, active.length)) * 100)}%`} hint={`${passing} of ${active.length} devices`} />
         <Stat label="Need a fix" value={active.filter((d) => stateOf(d) === "failing").length} />

@@ -89,6 +89,9 @@ export interface Finding {
   regressions: number
   risk: { reason: string; control: string; expiresAt: string; approvedBy: string } | null
   events: { at: string; by: string; text: string }[]
+  /** Reminder bookkeeping: the day the owner was last reminded, and when the lead was told it's overdue. */
+  remindedOn?: string | null
+  escalatedAt?: string | null
 }
 export interface Rule { id: string; key: string; title: string; description: string; severity: Severity; mode: "off" | "dry_run" | "alert" | "auto"; autoActions: ("ip_block" | "signin_throttle" | "session_stepup")[]; params: string; hits7d: number }
 export interface Alert {

@@ -10,7 +10,7 @@ import type { Action, BoardSummary, Finding, PulseTask, Service } from "../pulse
 import { audit, auditLog, has, latency, markRead, myNotifications, notify, notifyRole, requireAal2, requireRole, requireStepUp, resetCore, type MockSession } from "./core"
 import { ACTION_LABEL } from "../pulse/labels"
 import { makePulseSeed, SEED_VERSION, type PulseSeed } from "./pulse-seed"
-import { DEMO_USERS, firstName, nameOf } from "./seed"
+import { DEMO_USERS, STAFF_DIRECTORY, firstName, nameOf } from "./seed"
 
 const KEY = "ypf-pulse.mock.v1"
 let db: PulseSeed | null = null
@@ -67,6 +67,35 @@ function riskLevel(d: PulseSeed) {
   return crit > 1 || (crit && overdue) ? "High" : crit || high > 3 ? "Elevated" : high || overdue ? "Guarded" : "Low"
 }
 
+/**
+ * Deadline reminders (FX-2). Runs whenever Pulse loads (the backend runs it as
+ * a daily job): owners are reminded once a day when a finding is due within
+ * 2 days; when it goes overdue, the owner and the lead are told once.
+ */
+function sweepReminders(d: PulseSeed) {
+  const today = nowIso().slice(0, 10)
+  const leads = DEMO_USERS.filter((u) => u.roles.includes("pulse.lead"))
+  let changed = false
+  for (const f of d.findings) {
+    if (!["open", "in_progress"].includes(f.status)) continue
+    const left = Math.ceil((Date.parse(f.dueAt) - Date.now()) / 86_400_000)
+    if (left < 0) {
+      if (f.escalatedAt) continue
+      f.escalatedAt = nowIso()
+      notify(f.owner, { title: `Overdue: ${f.ref}`, body: `${f.title} · ${-left} day${left === -1 ? "" : "s"} past the deadline`, href: `/findings/${f.id}`, tone: "bad" })
+      for (const l of leads.filter((x) => x.constituentId !== f.owner)) notify(l.constituentId, { title: `Overdue: ${f.ref} (${firstName(f.owner)})`, body: `${f.title} · ${f.severity} · ${-left} day${left === -1 ? "" : "s"} late`, href: `/findings/${f.id}`, tone: "bad" })
+      f.events.push({ at: nowIso(), by: "system", text: `Past the deadline: ${nameOf(f.owner)} and the lead were told` })
+      changed = true
+    } else if (left <= 2 && f.remindedOn !== today) {
+      f.remindedOn = today
+      notify(f.owner, { title: `${f.ref} is due ${left === 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`}`, body: f.title, href: `/findings/${f.id}`, tone: "warn" })
+      f.events.push({ at: nowIso(), by: "system", text: `Reminder sent to ${nameOf(f.owner)}: due ${left === 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`}` })
+      changed = true
+    }
+  }
+  if (changed) save()
+}
+
 // ── Public API ──────────────────────────────────────────────────────────────
 export const mockPulse = {
   async overview() {
@@ -74,6 +103,7 @@ export const mockPulse = {
     const s = requireAal2()
     tech(s)
     const d = load()
+    sweepReminders(d)
     const open = d.findings.filter((f) => ["open", "in_progress", "fixed_pending_verify"].includes(f.status))
     const week = d.oncall.find((w) => Date.parse(w.weekStart) <= Date.now() && Date.now() < Date.parse(w.weekStart) + 7 * 86_400_000) ?? d.oncall[0]
     return clone({
@@ -285,6 +315,7 @@ export const mockPulse = {
     const s = requireAal2()
     tech(s)
     const d = load()
+    sweepReminders(d)
     const all = has(s, "pulse.lead", "pulse.analyst", "pulse.responder")
     return clone(d.findings.filter((f) => all || f.owner === s.constituentId).map((f) => ({ ...f, asset: d.assets.find((a) => a.id === f.assetId)?.name ?? "" })))
   },
@@ -309,7 +340,7 @@ export const mockPulse = {
     if (patch.status === "fixed_pending_verify" && f.kind === "secret" && !patch.rotated && !f.events.some((e) => e.text.includes("rotated"))) throw new ApiError("Rotate the secret first and tick \"rotated\". Removing it from the code isn't enough.", 422)
     if (patch.rotated) f.events.push({ at: nowIso(), by: s.constituentId, text: "Secret rotated at the provider" })
     if (patch.owner && patch.owner !== f.owner) { f.events.push({ at: nowIso(), by: s.constituentId, text: `Owner changed to ${nameOf(patch.owner)}` }); f.owner = patch.owner; notify(patch.owner, { title: `${f.ref} is now yours`, body: f.title, href: `/findings/${f.id}`, tone: "info" }) }
-    if (patch.status && patch.status !== f.status) { f.status = patch.status; f.events.push({ at: nowIso(), by: s.constituentId, text: patch.status === "fixed_pending_verify" ? "Marked fixed: waiting for the verify scan" : patch.status === "in_progress" ? "Started work" : "Reopened" }) }
+    if (patch.status && patch.status !== f.status) { if (patch.status === "open") { f.escalatedAt = null; f.remindedOn = null } f.status = patch.status; f.events.push({ at: nowIso(), by: s.constituentId, text: patch.status === "fixed_pending_verify" ? "Marked fixed: waiting for the verify scan" : patch.status === "in_progress" ? "Started work" : "Reopened" }) }
     if (patch.note?.trim()) f.events.push({ at: nowIso(), by: s.constituentId, text: patch.note.trim() })
     save()
     await audit(s.constituentId, "pulse.finding_updated", f.ref, JSON.stringify(patch))
@@ -471,6 +502,8 @@ export const mockPulse = {
       if (d.policy.allowlist.some((a) => sameNet(a.cidr, subject.trim()))) throw new ApiError("That address is on the allowlist (office or internal). Remove it from the allowlist first.", 409)
     } else {
       if (!has(s, "pulse.lead", "pulse.responder")) throw new ApiError("Only the lead or the on-call responder can do this", 403)
+      if ((kind === "revoke_sessions" || kind === "disable_account") && !STAFF_DIRECTORY.some((p) => p.email === subject.trim() || p.name === subject.trim())) throw new ApiError("Choose someone from the YPF directory", 422)
+      if (kind === "disable_account" && STAFF_DIRECTORY.find((p) => p.email === subject.trim())?.id === s.constituentId) throw new ApiError("You can't disable your own account", 403, "SOD_SELF")
       requireStepUp(s)
     }
     const a: Action = { id: `ac-${Date.now().toString(36)}`, kind, mode: "human", subject: subject.trim(), reason: reason.trim(), rule: null, alertId: null, by: s.constituentId, startsAt: nowIso(), expiresAt: kind === "ip_block" ? new Date(Date.now() + hours * 3_600_000).toISOString() : null, liftedBy: null, liftedAt: null, liftNote: null }
@@ -479,6 +512,23 @@ export const mockPulse = {
     notifyRole("pulse.lead", { title: `${ACTION_LABEL[kind]}: ${subject.trim()}`, body: `${nameOf(s.constituentId)}: ${reason.trim()}`, href: "/blocks", tone: "warn" }, s.constituentId)
     await audit(s.constituentId, `pulse.action.${kind}`, subject.trim(), kind === "ip_block" ? `${hours} h` : null, reason.trim())
     return a
+  },
+
+  /** Pickers for the action dialogs: everyone with a YPF login, the apps, and addresses seen in recent attacks. */
+  async pickers() {
+    await latency()
+    tech(requireAal2())
+    const d = load()
+    const ipRe = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/
+    const seen = new Map<string, string>()
+    for (const a of d.alerts.filter((x) => x.kind === "security" && ipRe.test(x.subject))) seen.set(a.subject, `${a.title.replace(/ \(blocked\)$/, "")} · ${new Date(a.lastAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`)
+    for (const a of d.actions.filter((x) => x.kind === "ip_block" && ipRe.test(x.subject))) if (!seen.has(a.subject)) seen.set(a.subject, a.reason)
+    return clone({
+      people: STAFF_DIRECTORY,
+      apps: [...new Set(d.services.filter((x) => x.kind === "web").map((x) => x.app))],
+      addresses: [...seen.entries()].map(([ip, why]) => ({ ip, why })),
+      allowlist: d.policy.allowlist,
+    })
   },
 
   // ── Rules and policy ──
@@ -553,7 +603,7 @@ export const mockPulse = {
     tech(s)
     const d = load()
     const dv = d.devices.find((x) => x.id === id)!
-    notify(dv.owner, { title: `Please check your ${dv.kind}`, body: `${dv.name}: ${dv.check?.failed.join("; ") || "its security check is due"}. Open My profile → My devices in your YPF app.`, href: null, tone: "info" })
+    notify(dv.owner, { title: `Please check your ${dv.kind}`, body: `${dv.name}: ${dv.check?.failed.join("; ") || "its security check is due"}. Open Settings → Security → My devices in your YPF app.`, href: null, tone: "info" })
   },
 
   // ── On-call, runbooks, access ──
@@ -591,6 +641,30 @@ export const mockPulse = {
     Object.assign(a, patch, { reviewedAt: nowIso() })
     save()
     await audit(s.constituentId, "pulse.admin_account_reviewed", `${a.system} · ${a.account}`, JSON.stringify(patch))
+  },
+  /**
+   * A leaver checklist built from what the person holds: their YPF app roles
+   * (removed automatically), admin accounts in outside services, devices, and
+   * a reminder to rotate shared keys they could see. With the backend this
+   * runs on People's `hr.employee.leaving` event; here it can also be added by hand.
+   */
+  async addLeaver(personId: string, lastDay: string) {
+    await latency()
+    const s = requireAal2()
+    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Analysts and the lead manage leavers", 403)
+    const p = STAFF_DIRECTORY.find((x) => x.id === personId)
+    if (!p) throw new ApiError("Choose someone from the YPF directory", 422)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDay)) throw new ApiError("Choose their last day", 422)
+    const d = load()
+    if (d.leavers.some((l) => l.person === p.name && !l.closedAt)) throw new ApiError(`${p.name} already has an open checklist`, 409)
+    const items: { label: string; done: boolean; by: string | null; at: string | null }[] = [{ label: `YPF app roles in ${p.apps.join(", ")} (removed automatically at the end of the last day)`, done: false, by: null, at: null }]
+    for (const a of d.adminAccounts.filter((x) => x.holders.includes(p.id))) items.push({ label: `${a.system}: remove as ${a.account}${a.holders.length === 1 ? " (they're the only holder: add someone else first)" : ""}`, done: false, by: null, at: null })
+    for (const dv of d.devices.filter((x) => x.owner === p.id && !x.lostAt)) items.push({ label: dv.ownership === "ypf" ? `${dv.name}: returned and wiped` : `${dv.name}: sign out of YPF apps and remove from the device list`, done: false, by: null, at: null })
+    if (d.adminAccounts.some((x) => x.holders.includes(p.id))) items.push({ label: "Rotate shared keys and passwords they could see", done: false, by: null, at: null })
+    d.leavers.unshift({ id: `lv-${Date.now().toString(36)}`, person: p.name, title: p.title, lastDay, items, closedAt: null })
+    save()
+    notifyRole("pulse.lead", { title: `Leaver: ${p.name}`, body: `Last day ${lastDay} · ${items.length} things to close`, href: "/access", tone: "info" }, s.constituentId)
+    await audit(s.constituentId, "pulse.leaver_added", p.name, `last day ${lastDay} · ${items.length} items`)
   },
   async tickLeaver(id: string, index: number, done: boolean) {
     await latency()
@@ -635,9 +709,11 @@ export const mockPulse = {
     const s = requireAal2()
     if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) return []
     const d = load()
+    sweepReminders(d)
     const out: PulseTask[] = []
     for (const a of d.alerts.filter((x) => x.status === "new")) out.push({ id: a.id, kind: "ALERT", title: a.title, detail: a.kind === "health" ? "Health alert: acknowledge it" : "Security alert: triage it", href: `/alerts/${a.id}`, at: a.lastAt, tone: a.severity === "critical" || a.severity === "high" ? "bad" : "warn" })
     for (const f of d.findings.filter((x) => x.owner === s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) - Date.now() < 3 * 86_400_000)) out.push({ id: f.id, kind: "FINDING", title: `${f.ref}: ${f.title}`, detail: Date.parse(f.dueAt) < Date.now() ? "Overdue" : `Due ${new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, href: `/findings/${f.id}`, at: f.dueAt, tone: "warn" })
+    if (has(s, "pulse.lead")) for (const f of d.findings.filter((x) => x.owner !== s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) < Date.now())) out.push({ id: `od-${f.id}`, kind: "FINDING", title: `Overdue: ${f.ref} (${firstName(f.owner)})`, detail: `${f.title} · ${Math.ceil((Date.now() - Date.parse(f.dueAt)) / 86_400_000)} days late`, href: `/findings/${f.id}`, at: f.dueAt, tone: "bad" })
     if (has(s, "pulse.lead", "pulse.analyst")) for (const l of d.leavers.filter((x) => !x.closedAt)) out.push({ id: l.id, kind: "LEAVER", title: `Leaver: ${l.person}`, detail: `${l.items.filter((i) => !i.done).length} access items to close`, href: "/access", at: l.lastDay, tone: "info" })
     return out
   },

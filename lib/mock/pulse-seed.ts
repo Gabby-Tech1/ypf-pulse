@@ -6,7 +6,7 @@
  */
 import type { Action, AdminAccount, Alert, Asset, BoardSummary, Deploy, Device, ErrorSeries, Expiry, FailedJob, Finding, Heartbeat, IntegrityCheck, Leaver, Maintenance, OnCallWeek, Policy, Provider, QueueStat, RestoreDrill, Rule, Runbook, Service, SlowEndpoint, StatusPost } from "../pulse/types"
 
-export const SEED_VERSION = 2
+export const SEED_VERSION = 3
 
 export interface PulseSeed {
   version: number
@@ -268,7 +268,8 @@ export function makePulseSeed(): PulseSeed {
     { id: "sp-2", title: "UMS is unavailable", state: "investigating", services: ["s-ums"], body: "UMS isn't loading. The team is on it. Finance, People and Studio are working normally.", at: ago(4 * MIN), by: "u-kojoa", updates: [] },
     { id: "sp-1", title: "People was slow", state: "resolved", services: ["s-ppl"], body: "People was slow to load for about 20 minutes.", at: ago(4 * D), by: "u-efe", updates: [{ at: ago(4 * D - 20 * MIN), state: "resolved", body: "Fixed. A database index was missing after an update.", by: "u-kojoa" }] },
   ]
-  const maintenance: Maintenance[] = [{ id: "m-1", serviceId: "s-std", startsAt: ahead(28 * H), endsAt: ahead(29 * H), message: "Studio will be unavailable for about an hour for a database upgrade.", by: "u-adwoa" }]
+  const tomorrowAt = (h: number) => { const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(h, 0, 0, 0); return t.toISOString() }
+  const maintenance: Maintenance[] = [{ id: "m-1", serviceId: "s-std", startsAt: tomorrowAt(22), endsAt: tomorrowAt(23), message: "Studio will be unavailable for about an hour for a database upgrade.", by: "u-adwoa" }]
 
   const prevMonth = new Date(); prevMonth.setDate(1); prevMonth.setMonth(prevMonth.getMonth() - 1)
   const summaries: BoardSummary[] = [

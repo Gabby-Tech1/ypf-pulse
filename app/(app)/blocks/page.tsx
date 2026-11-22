@@ -18,6 +18,7 @@ import { useStepUp } from "@/components/step-up"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { SearchSelect, type SearchOption } from "@/components/ui/search-select"
 import { pulse } from "@/lib/data"
 import { errorMessage, isStepUpError } from "@/lib/api-error"
 import { ACTION_LABEL } from "@/lib/pulse/labels"
@@ -27,11 +28,32 @@ import type { Action } from "@/lib/pulse/types"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
+/** One-tap reasons, so nobody has to type the common ones. */
+const REASONS: Partial<Record<Action["kind"], string[]>> = {
+  ip_block: ["Password stuffing against staff accounts", "Scanning the API for weaknesses", "Too many requests (possible denial of service)", "Known bad address (threat feed)"],
+  revoke_sessions: ["Suspected account takeover", "Device lost or stolen", "Password exposed in a breach", "Left YPF today"],
+  disable_account: ["Confirmed account takeover", "Left YPF; access must end now", "Misuse under investigation"],
+  payouts_freeze: ["Suspected payment fraud", "Finance account takeover", "Bank details changed unexpectedly"],
+  maintenance: ["Under active attack", "Data exposure being investigated", "Emergency fix being deployed"],
+}
+const FREEZE_SCOPES: SearchOption[] = [
+  { value: "All payouts", label: "All payouts", hint: "Supplier payments, payroll, advances and refunds" },
+  { value: "Supplier payments", label: "Supplier payments only", hint: "Payment batches to suppliers" },
+  { value: "Payroll", label: "Payroll only", hint: "The next payroll release" },
+  { value: "Advances and petty cash", label: "Advances and petty cash", hint: "Cash advances and petty cash top-ups" },
+]
+
+function ReasonChips({ kind, value, onPick }: { kind: Action["kind"]; value: string; onPick: (r: string) => void }) {
+  const list = REASONS[kind] ?? []
+  if (!list.length) return null
+  return <div className="flex flex-wrap gap-1.5">{list.map((r) => <button key={r} type="button" onClick={() => onPick(r)} className={cn("rounded-full px-2.5 py-1 text-xs ring-1 transition", value === r ? "bg-primary text-primary-foreground ring-primary" : "ring-border hover:ring-primary/40")}>{r}</button>)}</div>
+}
+
 const BIG: { kind: Action["kind"]; label: string; hint: string; icon: typeof LogOut; subject: string }[] = [
-  { kind: "revoke_sessions", label: "Sign someone out everywhere", hint: "Ends every session for one person in every YPF app", icon: LogOut, subject: "Their email" },
-  { kind: "disable_account", label: "Disable an account", hint: "Needs a second person unless there's an active takeover alert", icon: UserX, subject: "Their email" },
-  { kind: "payouts_freeze", label: "Freeze Finance payouts", hint: "Uses Finance's own freeze; Finance's rules decide when it lifts", icon: PauseCircle, subject: "Scope (e.g. all payouts)" },
-  { kind: "maintenance", label: "Take an app offline", hint: "Shows a maintenance page in that app", icon: Power, subject: "App (e.g. Studio)" },
+  { kind: "revoke_sessions", label: "Sign someone out everywhere", hint: "Ends every session for one person in every YPF app", icon: LogOut, subject: "Who" },
+  { kind: "disable_account", label: "Disable an account", hint: "Needs a second person unless there's an active takeover alert", icon: UserX, subject: "Whose account" },
+  { kind: "payouts_freeze", label: "Freeze Finance payouts", hint: "Uses Finance's own freeze; Finance's rules decide when it lifts", icon: PauseCircle, subject: "What to freeze" },
+  { kind: "maintenance", label: "Take an app offline", hint: "Shows a maintenance page in that app", icon: Power, subject: "Which app" },
 ]
 
 export default function Page() { return <Suspense><Blocks /></Suspense> }
@@ -95,19 +117,25 @@ function Blocks() {
 }
 
 function NewBlock({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const pick = useQuery({ queryKey: ["pickers"], queryFn: () => pulse.pickers() })
   const [ip, setIp] = useState("")
   const [hours, setHours] = useState("4")
   const [reason, setReason] = useState("")
   const go = useMutation({ mutationFn: () => pulse.takeAction("ip_block", ip, reason, Number(hours)), onSuccess: () => { toast.success(`${ip} blocked for ${hours} h`); onDone(); onClose() }, onError: (e) => toast.error(errorMessage(e)) })
+  const options: SearchOption[] = (pick.data?.addresses ?? []).map((a) => ({ value: a.ip, label: a.ip, hint: a.why, group: "Seen in recent attacks" }))
+  const isAllowlisted = pick.data?.allowlist.find((a) => a.cidr.split("/")[0].split(".").slice(0, 3).join(".") === ip.split("/")[0].split(".").slice(0, 3).join("."))
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-sm">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-md">
         <DialogHeader><DialogTitle>Block an address</DialogTitle><DialogDescription>Stops requests from it to every YPF app. Ends by itself; at most 24 hours. Office and internal ranges can&apos;t be blocked.</DialogDescription></DialogHeader>
         <div className="space-y-3">
-          <div className="grid grid-cols-[1fr_90px] gap-3"><Field label="IP address or range" htmlFor="nb-ip"><Input id="nb-ip" value={ip} onChange={(e) => setIp(e.target.value)} placeholder="e.g. 45.148.10.7 or 45.148.10.0/24" /></Field><Field label="Hours" htmlFor="nb-h"><Input id="nb-h" inputMode="numeric" value={hours} onChange={(e) => setHours(e.target.value.replace(/\D/g, ""))} /></Field></div>
-          <Field label="Why" htmlFor="nb-r"><Input id="nb-r" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Scanning the API for admin pages" /></Field>
+          <Field label="IP address or range" htmlFor="nb-ip" hint={isAllowlisted ? `That's in the allowlist (${isAllowlisted.label}), so it can't be blocked.` : "Pick one from recent attacks, or type a new one (e.g. 45.148.10.7 or 45.148.10.0/24)."}>
+            <SearchSelect id="nb-ip" options={options} value={ip} onChange={(v) => setIp(v)} placeholder="Choose or type an address" searchPlaceholder="Search or type an IP…" empty="No recent attackers match. Type the address to use it." allowCustom customLabel={(q) => `Block ${q}`} />
+          </Field>
+          <div className="space-y-1.5"><p className="text-sm font-medium">For how long</p><div className="flex flex-wrap gap-1.5">{["1", "4", "12", "24"].map((h) => <button key={h} type="button" onClick={() => setHours(h)} className={cn("rounded-full px-3 py-1 text-sm ring-1", hours === h ? "bg-primary text-primary-foreground ring-primary" : "ring-border hover:ring-primary/40")}>{h} hour{h === "1" ? "" : "s"}</button>)}</div></div>
+          <div className="space-y-1.5"><p className="text-sm font-medium">Why</p><ReasonChips kind="ip_block" value={reason} onPick={setReason} /><Input id="nb-r" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Or write your own reason" aria-label="Reason" /></div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={go.isPending} onClick={() => go.mutate()}>Block</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={go.isPending || !ip || !!isAllowlisted} onClick={() => go.mutate()}>Block</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   )
@@ -115,20 +143,29 @@ function NewBlock({ onClose, onDone }: { onClose: () => void; onDone: () => void
 
 function BigAction({ b, onClose, onDone }: { b: (typeof BIG)[number]; onClose: () => void; onDone: () => void }) {
   const withStepUp = useStepUp()
+  const { me } = useSession()
+  const pick = useQuery({ queryKey: ["pickers"], queryFn: () => pulse.pickers() })
   const [subject, setSubject] = useState("")
   const [reason, setReason] = useState("")
   const go = useMutation({ mutationFn: () => withStepUp(() => pulse.takeAction(b.kind, subject, reason), b.label), onSuccess: () => { toast.success(`${ACTION_LABEL[b.kind]}. The lead has been told.`); onDone(); onClose() }, onError: (e) => { if (!isStepUpError(e)) toast.error(errorMessage(e)) } })
+  const personal = b.kind === "revoke_sessions" || b.kind === "disable_account"
+  const options: SearchOption[] = personal
+    ? (pick.data?.people ?? []).filter((p) => b.kind !== "disable_account" || p.email !== me?.email).map((p) => ({ value: p.email, label: p.name, hint: `${p.title} · ${p.email}`, group: p.apps.join(", ") === "Pulse" ? "Technical team" : "Staff", keywords: [p.email, p.title, ...p.apps], icon: <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[10px] font-semibold text-primary">{p.name.split(" ").map((x) => x[0]).slice(0, 2).join("")}</span> }))
+    : b.kind === "payouts_freeze" ? FREEZE_SCOPES
+    : (pick.data?.apps ?? []).map((a) => ({ value: a, label: `YPF ${a}`, hint: a === "Website" ? "ypfafrica.org" : undefined }))
+  const chosen = personal ? pick.data?.people.find((p) => p.email === subject) : null
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-md">
         <DialogHeader><DialogTitle>{b.label}</DialogTitle><DialogDescription>{b.hint}. This is recorded with your name and reason.</DialogDescription></DialogHeader>
         <div className="space-y-3">
-          <Field label={b.subject} htmlFor="ba-s"><Input id="ba-s" value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
-          <Field label="Why" htmlFor="ba-r"><Input id="ba-r" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Confirmed account takeover; owner called" /></Field>
+          <Field label={b.subject} htmlFor="ba-s" hint={chosen ? `${chosen.title} · ${chosen.email} · uses ${chosen.apps.join(", ")}` : undefined}>
+            <SearchSelect id="ba-s" options={options} value={subject} onChange={(v) => setSubject(v)} placeholder={personal ? "Search by name or email" : b.kind === "payouts_freeze" ? "Choose what to freeze" : "Choose an app"} searchPlaceholder={personal ? "Type a name, email or team…" : "Search…"} empty={personal ? "Nobody with that name or email has a YPF login." : "Nothing matches."} />
+          </Field>
+          <div className="space-y-1.5"><p className="text-sm font-medium">Why</p><ReasonChips kind={b.kind} value={reason} onPick={setReason} /><Input id="ba-r" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Or write your own reason" aria-label="Reason" /></div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="destructive" disabled={go.isPending || subject.trim().length < 2} onClick={() => go.mutate()}><KeyRound /> Confirm with PIN</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button variant="destructive" disabled={go.isPending || !subject || reason.trim().length < 5} onClick={() => go.mutate()}><KeyRound /> Confirm with PIN</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   )
 }
-

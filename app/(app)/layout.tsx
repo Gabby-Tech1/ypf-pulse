@@ -39,7 +39,7 @@ function NoAccess({ name, onSignOut }: { name: string; onSignOut: () => void }) 
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="YPF Africa" className="mx-auto size-14 rounded-full" />
         <h1 className="text-xl font-semibold">YPF Pulse is for the technical team</h1>
-        <p className="text-sm text-muted-foreground">Hi {name}, your account doesn&apos;t have a Pulse role. If something isn&apos;t working, check the status page or tell IT. To register your phone or laptop, use <strong>My profile → My devices</strong> in your own YPF app.</p>
+        <p className="text-sm text-muted-foreground">Hi {name}, your account doesn&apos;t have a Pulse role. If something isn&apos;t working, check the status page or tell IT. To register your phone or laptop, use <strong>Settings → Security → My devices</strong> in your own YPF app.</p>
         <Button variant="outline" onClick={onSignOut}>Sign out</Button>
       </div>
     </main>
