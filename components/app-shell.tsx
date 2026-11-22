@@ -5,6 +5,7 @@
  * registry), breadcrumbs, search (⌘K), a "New" menu of quick actions, the
  * approvals bell, and the payouts-freeze banner.
  */
+import { ClockButton } from "@/components/clock/clock-button"
 import { NotificationsBell } from "@/components/shell/notifications-bell"
 import { useEffect, useState, type ReactNode } from "react"
 import Image from "next/image"
@@ -262,6 +263,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Button variant="ghost" size="icon" asChild aria-label="Help and guides" title="Help and guides">
             <Link href="/help"><CircleHelp /></Link>
           </Button>
+          <ClockButton />
           <NotificationsBell />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
