@@ -7,7 +7,7 @@ import { AlertTriangle, CalendarPlus, Cloud, CreditCard, HardDrive, Mail, Messag
 import { toast } from "sonner"
 import { ErrorState, LoadingRows, Meter, PageHeader, ToneBadge } from "@/components/common"
 import { Field } from "@/components/kit/detail"
-import { daysUntil, LEVEL_TONE, rel, Section, Spark } from "@/components/pulse/bits"
+import { dayLabel, daysUntil, LEVEL_TONE, rel, Section, Spark } from "@/components/pulse/bits"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -59,7 +59,7 @@ function ProviderCard({ p, onTopup, onAsk }: { p: P; onTopup: () => void; onAsk:
       <div className="flex items-center gap-2"><span className="flex size-8 items-center justify-center rounded-lg bg-muted"><Icon className="size-4" /></span><p className="min-w-0 flex-1 truncate text-sm font-semibold">{p.name}</p><ToneBadge tone={LEVEL_TONE[p.f.level]}>{levelText}</ToneBadge></div>
       <div><p className="text-2xl font-semibold tabular-nums">{headline}</p><p className="text-xs text-muted-foreground">{sub}</p></div>
       {p.limit !== null && <Meter percent={(p.balance / p.limit) * 100} />}
-      <div><Spark values={p.dailyUse} height={32} /><p className="text-[11px] text-muted-foreground">Use per day, last 14 days</p></div>
+      <div><Spark values={p.dailyUse} height={32} label={dayLabel(p.dailyUse.length)} format={(v) => (v === null ? "No data" : `${num(v, p.unit)} used`)} name={`${p.name}: use per day, last 14 days`} /><p className="text-[11px] text-muted-foreground">Use per day, last 14 days</p></div>
       <dl className="space-y-1 text-xs">{Object.entries(p.extra).map(([k, v]) => <div key={k} className="flex justify-between gap-3"><dt className="text-muted-foreground">{k}</dt><dd className="text-right">{v}</dd></div>)}</dl>
       <p className="text-[11px] text-muted-foreground">{p.hasApi ? `Read from the provider ${rel(p.readAt)}` : "Estimated from top-ups and sends (no balance API)"}</p>
       {(p.kind === "sms" || p.kind === "paystack") && (

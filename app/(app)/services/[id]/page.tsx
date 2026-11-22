@@ -8,7 +8,7 @@ import { ArrowLeft, BookOpen, CheckCircle2, ExternalLink, Megaphone, RefreshCw, 
 import { toast } from "sonner"
 import { ToneBadge } from "@/components/common"
 import { DetailState } from "@/components/kit/detail"
-import { rel, Section, SEV, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
+import { minuteLabel, msFormat, rel, Section, SEV, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
 import { Button } from "@/components/ui/button"
 import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
@@ -50,7 +50,7 @@ export default function ServicePage({ params }: { params: Promise<{ id: string }
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <Section title="Last hour" description={`Response time each minute; red = failed check. Target ${s.p95TargetMs.toLocaleString()} ms.`}>
-            <div className="p-5"><Spark values={s.latency} height={80} tone={s.state === "degraded" ? "#f59e0b" : undefined} /><div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>60 min ago</span><span>now</span></div></div>
+            <div className="p-5"><Spark values={s.latency} height={80} tone={s.state === "degraded" ? "#f59e0b" : undefined} label={minuteLabel(s.latency.length)} format={msFormat} name={`${s.name} response time, last hour`} /><div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>60 min ago</span><span>now</span></div></div>
           </Section>
           <Section title="Last 30 days" description={`${avg.toFixed(2)}% uptime · target ${s.uptimeTarget}%`}>
             <div className="p-5"><UptimeBars days={s.days} target={s.uptimeTarget} /><div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>30 days ago</span><span>today</span></div></div>

@@ -9,7 +9,7 @@ import { CalendarClock, Trash2, Wrench } from "lucide-react"
 import { toast } from "sonner"
 import { ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
 import { Field } from "@/components/kit/detail"
-import { rel, Section, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
+import { minuteLabel, msFormat, rel, Section, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -56,7 +56,7 @@ function StatusBoard() {
             <tr key={s.id} className={cn("hover:bg-muted/40", s.state === "down" && "bg-red-500/5")}>
               <td className="px-5 py-3"><Link href={`/services/${s.id}`} className="flex items-center gap-2.5"><StateDot state={s.state} /><span><span className="block font-medium hover:underline">{s.name}</span><span className="text-xs text-muted-foreground">{s.app} · {s.kind}</span></span></Link></td>
               <td><ToneBadge tone={STATE[s.state].tone}>{STATE[s.state].label}</ToneBadge><span className="block pt-0.5 text-[11px] text-muted-foreground">{rel(s.since)}</span></td>
-              <td className="pr-4"><Spark values={s.latency} tone={s.state === "degraded" ? "#f59e0b" : undefined} /></td>
+              <td className="pr-4"><Spark values={s.latency} tone={s.state === "degraded" ? "#f59e0b" : undefined} label={minuteLabel(s.latency.length)} format={msFormat} name={`${s.name} response time, last hour`} /></td>
               <td className="tabular-nums">{s.state === "down" ? <span className="font-medium text-red-600">no answer</span> : <span className={cn(s.latencyMs > s.p95TargetMs && "font-medium text-amber-700 dark:text-amber-300")}>{s.latencyMs.toLocaleString()} ms</span>}<span className="block text-[11px] text-muted-foreground">target {s.p95TargetMs.toLocaleString()} ms</span></td>
               <td className="pr-4"><UptimeBars days={s.days} target={s.uptimeTarget} /></td>
               <td className="pr-5 text-right tabular-nums">{avg30(s).toFixed(2)}%<span className="block text-[11px] text-muted-foreground">target {s.uptimeTarget}%</span></td>
