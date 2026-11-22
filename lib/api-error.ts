@@ -10,5 +10,5 @@ export class ApiError extends Error {
   }
 }
 
-export const isStepUpError = (e: unknown) => e instanceof ApiError && (e.code === "STEP_UP_REQUIRED" || e.code === "PIN_REQUIRED" || e.code === "PIN_NOT_SET")
+export const isStepUpError = (e: unknown) => e instanceof ApiError && (e.code === "STEP_UP_REQUIRED" || e.code === "PIN_REQUIRED" || e.code === "PIN_NOT_SET" || e.code === "STEP_UP_CANCELLED")
 export const errorMessage = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Please try again.")

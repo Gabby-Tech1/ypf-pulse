@@ -147,7 +147,9 @@ function Deadlines() {
 }
 
 function Pin() {
-  const run = usePinFlow()
+  const openPin = usePinFlow()
+  // Closing the PIN pad part-way is fine: nothing to report.
+  const run = (mode: "setup" | "change" | "reset") => openPin(mode).then(() => toast.success(mode === "setup" ? "Approval PIN created" : mode === "change" ? "PIN changed" : "PIN reset"), () => {})
   return (
     <Section title="Approval PIN" description="Asked for before big actions: accepting a risk, signing devices out, freezing payouts, changing policy.">
       <div className="flex flex-wrap gap-2 p-5"><Button onClick={() => void run("setup")}><KeyRound /> Create PIN</Button><Button variant="outline" onClick={() => void run("change")}>Change PIN</Button><Button variant="ghost" onClick={() => void run("reset")}>Forgot PIN</Button></div>

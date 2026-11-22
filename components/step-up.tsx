@@ -53,7 +53,8 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   }
   const cancel = () => {
     setOpen(false)
-    pending.current?.reject(new Error("Cancelled"))
+    // A recognised, quiet error: screens treat it like any unfinished PIN step (no error message, no crash).
+    pending.current?.reject(new ApiError("PIN not entered", 0, "STEP_UP_CANCELLED"))
   }
 
   return (
