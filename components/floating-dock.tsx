@@ -6,6 +6,7 @@
  *         expiries, releases and blocks. It explains; it never changes anything.
  *   +     quick actions.
  */
+import { ClockDockItem, ClockSheet } from "@/components/clock/clock-button"
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -133,6 +134,7 @@ export function FloatingDock() {
   const { can } = useSession()
   const gtaiAllowed = can(P.HEALTH_READ)
   const [menu, setMenu] = useState(false)
+  const [clockOpen, setClockOpen] = useState(false)
   const [gtai, setGtai] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const gtaiRef = useRef(gtaiAllowed)
@@ -159,17 +161,19 @@ export function FloatingDock() {
               <span className="flex size-9 items-center justify-center rounded-full bg-accent text-accent-foreground transition-colors group-hover:bg-primary group-hover:text-primary-foreground"><a.icon className="size-4" /></span>
             </Link>
           ))}
+          <ClockDockItem menu={menu} delay={0} onOpen={() => { setMenu(false); setClockOpen(true) }} />
         </div>
         <div className="dock-in pointer-events-auto flex items-center gap-3">
           {gtaiAllowed && <button onClick={() => { setMenu(false); setGtai(true) }} className="group flex items-center gap-0 rounded-full border bg-card/90 py-1.5 pr-1.5 pl-1.5 shadow-lg backdrop-blur transition-all hover:gap-2 hover:pr-4 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-xl focus-visible:gap-2 focus-visible:pr-4" aria-label="Ask GTAI (Ctrl/⌘ J)">
             <GtaiMark className="size-9" />
             <span className="shimmer-text max-w-0 overflow-hidden whitespace-nowrap text-sm font-semibold text-foreground opacity-0 transition-[max-width,opacity] duration-200 group-hover:max-w-24 group-hover:opacity-100 group-focus-visible:max-w-24 group-focus-visible:opacity-100">Ask GTAI</span>
           </button>}
-          {actions.length > 0 && <button onClick={() => setMenu((m) => !m)} aria-label={menu ? "Close quick actions" : "Quick actions"} aria-expanded={menu} className={cn("flex size-14 items-center justify-center rounded-full bg-gradient-to-br from-[#6a2fa8] to-primary text-primary-foreground shadow-xl shadow-primary/30 transition-all hover:-translate-y-0.5 hover:shadow-2xl active:scale-95", !menu && "fab-pulse")}>
+          {<button onClick={() => setMenu((m) => !m)} aria-label={menu ? "Close quick actions" : "Quick actions"} aria-expanded={menu} className={cn("flex size-14 items-center justify-center rounded-full bg-gradient-to-br from-[#6a2fa8] to-primary text-primary-foreground shadow-xl shadow-primary/30 transition-all hover:-translate-y-0.5 hover:shadow-2xl active:scale-95", !menu && "fab-pulse")}>
             <Plus className={cn("size-6 transition-transform duration-300 ease-out", menu && "rotate-[135deg]")} />
           </button>}
         </div>
       </div>
+      <ClockSheet open={clockOpen} onOpenChange={setClockOpen} />
       <GtaiPanel open={gtai} onOpenChange={setGtai} />
     </>
   )

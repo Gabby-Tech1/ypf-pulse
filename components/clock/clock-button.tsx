@@ -26,32 +26,46 @@ function Note({ tone, title, children }: { tone: "warn" | "good"; title?: string
   return <div className={cn("rounded-xl border p-3 text-sm", tone === "warn" ? "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-100" : "border-emerald-500/30 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100")}>{title && <p className="font-medium">{title}</p>}{children}</div>
 }
 
-export function ClockButton() {
+/** Today's clock-in for the signed-in person, with a short label like "On the clock · 3h 12m". */
+export function useClockStatus() {
   const { me } = useSession()
-  const [open, setOpen] = useState(false)
   const [, tick] = useState(0)
   const q = useQuery({ queryKey: ["clock", me?.constituentId], queryFn: () => clock.today(me!), enabled: !!me })
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 60_000); return () => clearInterval(t) }, [])
-  const t = q.data?.today
+  const t = q.data?.today ?? null
   const on = !!t && !t.out
-  const label = !t ? "Clock in" : on ? hm(workedHours(t)) : "Clocked out"
+  return { t, on, label: !t ? "Clock in" : on ? `Clock out · ${hm(workedHours(t))}` : `Clocked out · ${hm(workedHours(t))}`, detail: !t ? "Selfie and location, sent to HR" : on ? `On the clock since ${time(t.in)}` : `${time(t.in)}–${time(t.out)} today` }
+}
+
+/** The clock-in pop-up (a drawer from the side), opened from the + menu. */
+export function ClockSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+  const { t, on } = useClockStatus()
   return (
-    <>
-      <Button size="sm" variant={!t ? "default" : "outline"} onClick={() => setOpen(true)} className={cn("gap-1.5", on && "border-emerald-500/50 text-emerald-700 dark:text-emerald-300")} aria-label={!t ? "Clock in" : on ? `On the clock, ${hm(workedHours(t))}. Open to clock out` : "Clocked out today"}>
-        {on ? <span className="relative flex size-2"><span className="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-60" /><span className="relative size-2 rounded-full bg-emerald-500" /></span> : <Clock className="size-4" />}
-        <span className="hidden sm:inline">{label}</span>
-      </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent className="gap-0 overflow-y-auto">
-          <div className="border-b px-6 py-5"><SheetTitle className="text-lg font-semibold">{!t ? "Clock in" : on ? "You're on the clock" : "Done for today"}</SheetTitle><SheetDescription className="text-sm text-muted-foreground">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} · goes to HR in YPF People</SheetDescription></div>
-          <div className="space-y-6 px-6 py-5">{open && <ClockPanel />}</div>
-        </SheetContent>
-      </Sheet>
-    </>
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="gap-0 overflow-y-auto">
+        <div className="border-b px-6 py-5"><SheetTitle className="text-lg font-semibold">{!t ? "Clock in" : on ? "You're on the clock" : "Done for today"}</SheetTitle><SheetDescription className="text-sm text-muted-foreground">{new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} · goes to HR in YPF People</SheetDescription></div>
+        <div className="space-y-6 px-6 py-5">{open && <ClockPanel />}</div>
+      </SheetContent>
+    </Sheet>
   )
 }
 
-function ClockPanel() {
+/** The Clock in entry in the floating + menu, styled like the other quick actions. */
+export function ClockDockItem({ menu, delay, onOpen }: { menu: boolean; delay: number; onOpen: () => void }) {
+  const { on, label, detail } = useClockStatus()
+  return (
+    <button role="menuitem" tabIndex={menu ? 0 : -1} onClick={onOpen} style={{ transitionDelay: menu ? `${delay}ms` : "0ms" }} className="group flex items-center gap-3 rounded-full border bg-card py-1.5 pr-1.5 pl-4 shadow-lg transition-all hover:border-primary/40 hover:shadow-xl">
+      <span className="text-right"><span className="block text-sm font-medium">{label}</span><span className="block text-[11px] text-muted-foreground">{detail}</span></span>
+      <span className={cn("relative flex size-9 items-center justify-center rounded-full transition-colors", on ? "bg-emerald-500/15 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white dark:text-emerald-300" : "bg-accent text-accent-foreground group-hover:bg-primary group-hover:text-primary-foreground")}>
+        <Clock className="size-4" />
+        {on && <span className="absolute top-0.5 right-0.5 flex size-2"><span className="absolute inset-0 animate-ping rounded-full bg-emerald-500 opacity-60" /><span className="relative size-2 rounded-full bg-emerald-500" /></span>}
+      </span>
+    </button>
+  )
+}
+
+/** Clock in or out, and your recent days. Used in the pop-up and on the Clock in page. */
+export function ClockPanel() {
   const qc = useQueryClient()
   const { me } = useSession()
   const q = useQuery({ queryKey: ["clock", me?.constituentId], queryFn: () => clock.today(me!), enabled: !!me })

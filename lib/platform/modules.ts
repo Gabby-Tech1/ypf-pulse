@@ -55,6 +55,7 @@ export const PULSE: AppModule = {
     {
       items: [
         { href: "/", label: "Overview", icon: Home, need: P.HEALTH_READ, description: "Is everything up, safe and paid for?" },
+        { href: "/clock", label: "Clock in", icon: Clock4, description: "Clock in and out with a selfie and your location; your hours go to HR", keywords: ["attendance", "clock", "check in", "hours", "timesheet", "work"] },
         { href: "/alerts", label: "Alerts", icon: Siren, need: P.HEALTH_READ, badge: "tasks", description: "Outages, low credits, missed jobs and attacks, newest first", keywords: ["incidents", "on call", "page", "notifications"] },
       ],
     },
