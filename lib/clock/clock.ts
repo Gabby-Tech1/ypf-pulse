@@ -56,7 +56,7 @@ function flagsFor(site: Site, p: ClockProof): string[] {
   return flags
 }
 
-export const clock = {
+const demoClock = {
   async today(me: { constituentId: string }) {
     await wait()
     const mine = read().filter((c) => c.userId === me.constituentId).sort((a, b) => b.date.localeCompare(a.date))
@@ -89,6 +89,41 @@ export const clock = {
     return c
   },
 }
+
+
+/**
+ * The real thing: ypf-backend's YPF People clock (`/api/v1/hr/clock/*`). The
+ * server checks the selfie, works out the nearest site, the distance,
+ * lateness and flags itself. Used when NEXT_PUBLIC_DATA_SOURCE=api.
+ * A member who isn't staff gets 403 NOT_STAFF (the clock button hides).
+ */
+const CLOCK_API = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1").replace(/\/$/, "")
+async function clockApi<T>(path: string, body?: unknown): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(`${CLOCK_API}/hr/clock${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      credentials: "include",
+      headers: { Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError("Can't reach YPF right now. Check your connection and try again.", 0, "NETWORK")
+  }
+  const json = (await res.json().catch(() => null)) as { data?: T; message?: string; code?: string } | null
+  if (!res.ok) throw new ApiError(json?.message ?? `Request failed (${res.status})`, res.status, json?.code ?? (res.status === 403 ? "NOT_STAFF" : undefined))
+  return json?.data as T
+}
+type ClockInInput = Parameters<typeof demoClock.clockIn>[1]
+type ClockOutInput = Parameters<typeof demoClock.clockOut>[1]
+const apiClock = {
+  today: (_me: { constituentId: string }) =>
+    clockApi<{ today: ClockEntry | null; recent: ClockEntry[]; sites: WorkSite[]; policy: typeof POLICY }>("/me"),
+  clockIn: (_me: { constituentId: string }, input: ClockInInput) => clockApi<ClockEntry>("/in", { app: "PULSE", ...input }),
+  clockOut: (_me: { constituentId: string }, input: ClockOutInput) => clockApi<ClockEntry>("/out", input),
+}
+
+export const clock: typeof demoClock = process.env.NEXT_PUBLIC_DATA_SOURCE === "api" ? apiClock : demoClock
 
 /** Hours worked, less an hour for lunch when the day is over 5 hours (the same rule HR's timesheets use). */
 export function workedHours(c: { in: string; out: string | null }, now = Date.now()) {

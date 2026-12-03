@@ -3,7 +3,8 @@
 import { useEffect, useState, type FormEvent } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, Smartphone } from "lucide-react"
+import QRCode from "qrcode"
+import { ArrowLeft, Copy, Eye, EyeOff, KeyRound, Loader2, ShieldCheck, Smartphone } from "lucide-react"
 import { AuthLayout } from "@/components/auth-layout"
 import { OtpInput } from "@/components/otp-input"
 import { Button } from "@/components/ui/button"
@@ -14,7 +15,7 @@ import { DEMO_MFA_CODE, DEMO_PASSWORD, DEMO_RECOVERY_CODE, DEMO_USERS } from "@/
 import { ROLE_LABELS } from "@/lib/permissions"
 import { useSession } from "@/lib/session"
 
-type Step = "password" | "code" | "recovery"
+type Step = "password" | "code" | "recovery" | "enrol" | "codes"
 
 export default function LoginPage() {
   const router = useRouter()
@@ -27,6 +28,9 @@ export default function LoginPage() {
   const [recovery, setRecovery] = useState("")
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // First-time two-step setup (real backend only).
+  const [enrolment, setEnrolment] = useState<{ factorId: string; secret: string; qr: string | null } | null>(null)
+  const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
 
   useEffect(() => {
     if (status === "ready") router.replace("/")
@@ -38,13 +42,44 @@ export default function LoginPage() {
     setBusy(true)
     setError(null)
     try {
-      await auth.login(email, password)
-      setStep("code")
+      const r = (await auth.login(email, password)) as { mfaRequired: boolean; mfaEnrolled?: boolean }
+      if (r.mfaEnrolled === false && auth.enrollMfa) await startEnrolment()
+      else setStep("code")
     } catch (err) {
       setError(errorMessage(err))
     } finally {
       setBusy(false)
     }
+  }
+
+  async function startEnrolment() {
+    if (!auth.enrollMfa) return
+    const e = await auth.enrollMfa()
+    const qr = await QRCode.toDataURL(e.otpauthUri, { margin: 1, width: 220 }).catch(() => null)
+    setEnrolment({ factorId: e.factorId, secret: e.secret, qr })
+    setCode("")
+    setStep("enrol")
+  }
+
+  async function confirmEnrolment(value: string) {
+    if (!enrolment || !auth.confirmMfa) return
+    setBusy(true)
+    setError(null)
+    try {
+      const r = await auth.confirmMfa(enrolment.factorId, value)
+      setRecoveryCodes(r.recoveryCodes)
+      setStep("codes")
+    } catch (err) {
+      setError(errorMessage(err))
+      setCode("")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function finish() {
+    await refresh()
+    router.replace("/")
   }
 
   async function verify(value: string) {
@@ -120,6 +155,12 @@ export default function LoginPage() {
           <Button size="lg" className="h-11 w-full" disabled={busy || code.length !== 6} onClick={() => void verify(code)}>{busy ? <Loader2 className="animate-spin" /> : "Verify and sign in"}</Button>
           <div className="space-y-2 text-center text-sm">
             <button onClick={() => { setStep("recovery"); setError(null) }} className="font-medium text-primary hover:underline">Lost your phone? Use a recovery code</button>
+            {auth.enrollMfa && (
+              <p className="text-xs text-muted-foreground">
+                New here?{" "}
+                <button onClick={() => { setError(null); void startEnrolment().catch((err) => setError(errorMessage(err))) }} className="font-medium text-primary hover:underline">Set up your authenticator</button>
+              </p>
+            )}
             {DATA_SOURCE === "mock" && <p className="text-xs text-muted-foreground">Demo code: {DEMO_MFA_CODE}</p>}
           </div>
         </div>
@@ -138,6 +179,43 @@ export default function LoginPage() {
           <Button type="submit" size="lg" className="h-11 w-full" disabled={busy || recovery.replace(/\W/g, "").length < 8}>{busy ? <Loader2 className="animate-spin" /> : "Sign in"}</Button>
           <p className="text-center text-xs text-muted-foreground">No codes left? Ask the Finance Director or an admin to reset your two-step sign-in.{DATA_SOURCE === "mock" && <> Demo: {DEMO_RECOVERY_CODE}</>}</p>
         </form>
+      )}
+      {step === "enrol" && enrolment && (
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <span className="flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground"><ShieldCheck className="size-6" /></span>
+            <h2 className="text-[28px] font-semibold tracking-tight">Set up two-step sign-in</h2>
+            <p className="text-sm text-muted-foreground">Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password…), then enter the 6-digit code it shows. You do this once; it works for every YPF app.</p>
+          </div>
+          <div className="flex flex-col items-center gap-3 rounded-xl border p-4">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {enrolment.qr ? <img src={enrolment.qr} alt="QR code for your authenticator app" className="size-44" /> : <p className="text-sm text-muted-foreground">Enter the key below in your app.</p>}
+            <div className="flex items-center gap-2">
+              <code className="rounded-md bg-muted px-2 py-1 font-mono text-xs tracking-wider">{enrolment.secret.replace(/(.{4})/g, "$1 ").trim()}</code>
+              <button type="button" aria-label="Copy key" onClick={() => void navigator.clipboard?.writeText(enrolment.secret)} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"><Copy className="size-4" /></button>
+            </div>
+          </div>
+          <OtpInput value={code} onChange={(v) => { setCode(v); setError(null) }} onComplete={(v) => void confirmEnrolment(v)} invalid={!!error} disabled={busy} />
+          {error && <p role="alert" className="text-center text-sm text-destructive">{error}</p>}
+          <Button size="lg" className="h-11 w-full" disabled={busy || code.length !== 6} onClick={() => void confirmEnrolment(code)}>{busy ? <Loader2 className="animate-spin" /> : "Turn on two-step sign-in"}</Button>
+        </div>
+      )}
+
+      {step === "codes" && (
+        <div className="space-y-6">
+          <div className="space-y-3">
+            <span className="flex size-12 items-center justify-center rounded-2xl bg-accent text-accent-foreground"><KeyRound className="size-6" /></span>
+            <h2 className="text-[28px] font-semibold tracking-tight">Save your recovery codes</h2>
+            <p className="text-sm text-muted-foreground">If you lose your phone, each of these lets you sign in once. Keep them somewhere safe. They won&apos;t be shown again.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/40 p-4 font-mono text-sm">
+            {recoveryCodes.map((c) => <span key={c}>{c}</span>)}
+          </div>
+          <div className="flex gap-2">
+            <Button variant="outline" className="h-11 flex-1" onClick={() => void navigator.clipboard?.writeText(recoveryCodes.join("\n"))}><Copy /> Copy</Button>
+            <Button className="h-11 flex-1" onClick={() => void finish()}>I&apos;ve saved them</Button>
+          </div>
+        </div>
       )}
     </AuthLayout>
   )
