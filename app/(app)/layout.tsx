@@ -6,6 +6,8 @@ import { AppShell } from "@/components/app-shell"
 import { ConfirmProvider } from "@/components/confirm"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { isTechnical, P } from "@/lib/permissions"
+import { boardAllows } from "@/lib/platform/modules"
 import { useSession } from "@/lib/session"
 
 /**
@@ -14,21 +16,21 @@ import { useSession } from "@/lib/session"
  * are turned away; board members only see the monthly summary.
  */
 export default function SignedInLayout({ children }: { children: ReactNode }) {
-  const { status, me, signOut } = useSession()
+  const { status, me, can, signOut } = useSession()
   const router = useRouter()
   const path = usePathname()
-  const tech = !!me?.roles.some((r) => r !== "pulse.board_viewer")
-  const boardOnly = !!me && !tech && me.roles.includes("pulse.board_viewer")
+  // Board members (Pulse or UMS) and the UMS super admin see only the monthly summary.
+  const boardOnly = !!me && !isTechnical(me.roles) && can(P.SUMMARY_READ)
   useEffect(() => {
     if (status === "signed-out" || status === "needs-mfa") router.replace("/login")
   }, [status, router])
   useEffect(() => {
-    if (boardOnly && !["/summary", "/notifications", "/clock"].includes(path)) router.replace("/summary")
-  }, [boardOnly, path, router])
+    if (boardOnly && me && !boardAllows(path, me.roles)) router.replace("/summary")
+  }, [boardOnly, me, path, router])
   if (status !== "ready") {
     return <div className="flex min-h-dvh items-center justify-center"><Skeleton className="h-8 w-48" /></div>
   }
-  if (me && !me.roles.length) return <NoAccess name={me.fullName.split(" ")[0]} onSignOut={() => void signOut().then(() => router.replace("/login"))} />
+  if (me && !isTechnical(me.roles) && !can(P.SUMMARY_READ)) return <NoAccess name={me.fullName.split(" ")[0]} onSignOut={() => void signOut().then(() => router.replace("/login"))} />
   return <ConfirmProvider><AppShell>{children}</AppShell></ConfirmProvider>
 }
 

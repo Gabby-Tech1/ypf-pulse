@@ -93,7 +93,15 @@ export interface Finding {
   remindedOn?: string | null
   escalatedAt?: string | null
 }
-export interface Rule { id: string; key: string; title: string; description: string; severity: Severity; mode: "off" | "dry_run" | "alert" | "auto"; autoActions: ("ip_block" | "signin_throttle" | "session_stepup")[]; params: string; hits7d: number }
+export type RuleMode = "off" | "dry_run" | "alert" | "auto"
+export interface Rule {
+  id: string; key: string; title: string; description: string; severity: Severity; mode: RuleMode; autoActions: ("ip_block" | "signin_throttle" | "session_stepup")[]; params: string; hits7d: number
+  /**
+   * A mode change waiting for someone else (pulse.rules.draft → pulse.rules.manage).
+   * Analysts' changes always wait; switching to automatic always needs two people.
+   */
+  pending?: { mode: RuleMode; by: string; at: string; reason: string } | null
+}
 export interface Alert {
   id: string
   kind: "security" | "health"
@@ -124,4 +132,4 @@ export interface AdminAccount { id: string; system: string; account: string; hol
 export interface Leaver { id: string; person: string; title: string; lastDay: string; items: { label: string; done: boolean; by: string | null; at: string | null }[]; closedAt: string | null }
 export interface BoardSummary { month: string; riskLevel: "Low" | "Guarded" | "Elevated" | "High"; metrics: Record<string, number | string>; text: string; publishedBy: string | null; publishedAt: string | null }
 
-export interface PulseTask { id: string; kind: "ALERT" | "FINDING" | "CREDIT" | "JOB" | "LEAVER" | "SUMMARY"; title: string; detail: string; href: string; at: string; tone: Tone }
+export interface PulseTask { id: string; kind: "ALERT" | "FINDING" | "CREDIT" | "JOB" | "LEAVER" | "SUMMARY" | "RULE"; title: string; detail: string; href: string; at: string; tone: Tone }

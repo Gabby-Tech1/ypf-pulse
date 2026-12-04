@@ -23,7 +23,7 @@ import { DATA_SOURCE, pulse, resetMockData } from "@/lib/data"
 import { nameOf } from "@/lib/mock/seed"
 import { formatDateTime } from "@/lib/money"
 import { ROLE_LABELS } from "@/lib/permissions"
-import { FINANCE, MODULES, locate, moduleFor, allowed } from "@/lib/platform/modules"
+import { FINANCE, MODULES, locate, moduleFor, visible } from "@/lib/platform/modules"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
@@ -121,7 +121,7 @@ function useOpenSections(): [Set<string>, (label: string) => void] {
 
 function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }) {
   const pathname = usePathname()
-  const { can } = useSession()
+  const { can, me } = useSession()
   const tasks = useQuery({ queryKey: ["tasks"], queryFn: () => pulse.tasks() })
   const { module, item: activeItem, section: activeSection } = locate(pathname)
   const [opened, toggle] = useOpenSections()
@@ -129,7 +129,7 @@ function SidebarNav({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?
     <nav aria-label="Main" className="flex-1 space-y-4 overflow-y-auto px-3 py-2 no-scrollbar">
       {module.sections.map((section, si) => {
         if (section.footer) return null
-        const items = section.items.filter((i) => allowed(i.need, can))
+        const items = section.items.filter((i) => visible(i, can, me?.roles ?? []))
         if (!items.length) return null
         // The section you're in always stays open.
         const isOpen = collapsed || !section.label || opened.has(section.label) || activeSection === section
@@ -227,6 +227,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { resolvedTheme, setTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [collapsed, setCollapsed] = useCollapsed()
+  // Any page uses the whole width when the sidebar is collapsed (as in Studio).
   const cmd = useCommandMenu()
   const tasks = useQuery({ queryKey: ["tasks"], queryFn: () => pulse.tasks() })
 
@@ -286,7 +287,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
-        <main data-app-main className="mx-auto w-full max-w-[1280px] flex-1 space-y-6 px-4 pt-6 pb-28 sm:px-6 lg:px-8 lg:pt-8">{children}</main>
+        <main data-app-main className={cn("mx-auto w-full flex-1 space-y-6 px-4 pt-6 pb-28 transition-[max-width] duration-300 sm:px-6 lg:pt-8", collapsed ? "max-w-none lg:px-6" : "max-w-[1280px] lg:px-8")}>{children}</main>
       </div>
       <CommandMenu open={cmd.open} onOpenChange={cmd.setOpen} />
       <FloatingDock />

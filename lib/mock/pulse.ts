@@ -6,8 +6,9 @@
  */
 import { ApiError } from "../api-error"
 import type { Severity } from "../pulse/types"
-import type { Action, BoardSummary, Finding, PulseTask, Service } from "../pulse/types"
-import { audit, auditLog, has, latency, markRead, myNotifications, notify, notifyRole, requireAal2, requireRole, requireStepUp, resetCore, type MockSession } from "./core"
+import type { Action, BoardSummary, Finding, PulseTask, Rule, RuleMode, Service } from "../pulse/types"
+import { isTechnical, P, permissionsFor } from "../permissions"
+import { audit, auditLog, has, latency, markRead, myNotifications, notify, notifyRole, requireAal2, requireRole, requireStepUp, resetCore, rolesOf, type MockSession } from "./core"
 import { ACTION_LABEL } from "../pulse/labels"
 import { makePulseSeed, SEED_VERSION, type PulseSeed } from "./pulse-seed"
 import { DEMO_USERS, STAFF_DIRECTORY, firstName, nameOf } from "./seed"
@@ -18,9 +19,21 @@ const listeners = new Set<() => void>()
 export function onMockChange(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn) }
 function load(): PulseSeed {
   if (db) return db
-  try { const raw = window.localStorage.getItem(KEY); const p = raw ? (JSON.parse(raw) as PulseSeed) : null; db = p && p.version === SEED_VERSION ? p : null } catch { db = null }
+  try { const raw = window.localStorage.getItem(KEY); const p = raw ? upgrade(JSON.parse(raw) as PulseSeed) : null; db = p && p.version === SEED_VERSION ? p : null } catch { db = null }
   if (!db) { db = makePulseSeed(); save() }
   return db
+}
+/** Keeps a saved demo when the data shape moves on. */
+function upgrade(d: PulseSeed): PulseSeed {
+  if (d.version === 3) {
+    // v4: any pending rule change (not just "switch to automatic"), with who asked and why.
+    d.rules = d.rules.map((r) => {
+      const { pendingAuto, ...rest } = r as Rule & { pendingAuto?: string | null }
+      return { ...rest, pending: pendingAuto ? { mode: "auto", by: pendingAuto, at: nowIso(), reason: "Asked before reasons were recorded" } : null }
+    })
+    d.version = 4
+  }
+  return d
 }
 function save() { try { window.localStorage.setItem(KEY, JSON.stringify(db)) } catch { /* private mode */ } listeners.forEach((f) => f()) }
 export function resetMockData() { db = makePulseSeed(); resetCore(); save() }
@@ -28,6 +41,8 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T
 const nowIso = () => new Date().toISOString()
 const MIN = 60_000
 
+const permsOf = (s: MockSession) => permissionsFor(rolesOf(s.constituentId))
+const MODE_LABEL: Record<RuleMode, string> = { off: "off", dry_run: "watch only", alert: "alert", auto: "automatic" }
 const tech = (s: MockSession) => { if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) throw new ApiError("Only the technical team can see this", 403) }
 const isLead = (s: MockSession) => has(s, "pulse.lead")
 const canTriage = (s: MockSession) => has(s, "pulse.lead", "pulse.analyst", "pulse.responder")
@@ -350,6 +365,7 @@ export const mockPulse = {
     await new Promise((r) => setTimeout(r, 1200))
     const s = requireAal2()
     tech(s)
+    if (!permsOf(s).has(P.SCANS_RUN)) throw new ApiError("Ask an engineer or analyst to run the scan, or wait for tonight's", 403)
     const d = load()
     const f = d.findings.find((x) => x.id === id)!
     f.lastSeen = nowIso()
@@ -423,13 +439,15 @@ export const mockPulse = {
   },
 
   // ── Alerts and actions ──
-  async alerts() { await latency(); const s = requireAal2(); tech(s); const d = load(); return clone(d.alerts.sort((a, b) => b.lastAt.localeCompare(a.lastAt))) },
+  /** Health alerts go to the whole technical team; security alerts only to pulse.alerts.read holders. */
+  async alerts() { await latency(); const s = requireAal2(); tech(s); const d = load(); const sec = permsOf(s).has(P.ALERTS_READ); return clone(d.alerts.filter((a) => sec || a.kind === "health").sort((a, b) => b.lastAt.localeCompare(a.lastAt))) },
   async alert(id: string) {
     await latency()
-    tech(requireAal2())
+    const s = requireAal2()
+    tech(s)
     const d = load()
     const a = d.alerts.find((x) => x.id === id)
-    if (!a) throw new ApiError("Not found", 404)
+    if (!a || (a.kind === "security" && !permsOf(s).has(P.ALERTS_READ))) throw new ApiError("Not found", 404)
     const runbook = a.serviceId ? d.runbooks.find((r) => r.slug === d.services.find((x) => x.id === a.serviceId)?.runbook) ?? null : a.rule === "Credit low" ? d.runbooks.find((r) => r.slug === "sms-down") ?? null : null
     return clone({ alert: a, actions: d.actions.filter((x) => x.alertId === id), runbook, rule: d.rules.find((r) => r.key === a.rule) ?? null })
   },
@@ -533,26 +551,55 @@ export const mockPulse = {
 
   // ── Rules and policy ──
   async rules() { await latency(); tech(requireAal2()); const d = load(); return clone({ rules: d.rules, policy: d.policy }) },
-  async setRuleMode(id: string, mode: "off" | "dry_run" | "alert" | "auto") {
+  /**
+   * Change a detection rule's mode. The lead (pulse.rules.manage) switches
+   * modes directly, except to automatic, which always needs a second person.
+   * Analysts (pulse.rules.draft) ask, and the lead approves.
+   */
+  async setRuleMode(id: string, mode: RuleMode, reason = "") {
     await latency()
     const s = requireAal2()
-    if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Analysts and the lead change rules", 403)
+    const perms = permsOf(s)
+    if (!perms.has(P.RULES_MANAGE) && !perms.has(P.RULES_DRAFT)) throw new ApiError("Analysts and the lead change rules", 403)
     const d = load()
-    const r = d.rules.find((x) => x.id === id)!
-    if (mode === "auto") {
-      if (!r.autoActions.length) throw new ApiError("This rule has no automatic action; it can only alert", 422)
-      if (!r.pendingAuto) { r.pendingAuto = s.constituentId; save(); await audit(s.constituentId, "pulse.rule_auto_requested", r.key, null); return "requested" as const }
-      if (r.pendingAuto === s.constituentId) throw new ApiError("You asked for this. A second person (the lead or another analyst) must approve switching it to automatic.", 403, "SOD_SELF")
-      requireRole(s, "pulse.lead")
-      requireStepUp(s)
-      r.pendingAuto = null
+    const r = d.rules.find((x) => x.id === id)
+    if (!r) throw new ApiError("Not found", 404)
+    if (r.mode === mode) throw new ApiError("The rule is already in that mode", 422)
+    if (mode === "auto" && !r.autoActions.length) throw new ApiError("This rule has no automatic action; it can only alert", 422)
+    if (mode === "auto" || !perms.has(P.RULES_MANAGE)) {
+      if (reason.trim().length < 5) throw new ApiError("Say why the rule should change", 422)
+      r.pending = { mode, by: s.constituentId, at: nowIso(), reason: reason.trim() }
+      save()
+      notifyRole("pulse.lead", { title: `${nameOf(s.constituentId)} asks to switch rule ${r.key} to ${MODE_LABEL[mode]}`, body: reason.trim(), href: "/settings?tab=rules", tone: "warn" }, s.constituentId)
+      await audit(s.constituentId, "pulse.rule_change_requested", r.key, `${r.mode} → ${mode}`, reason.trim())
+      return "requested" as const
     }
+    requireStepUp(s)
+    const from = r.mode
     r.mode = mode
-    if (mode !== "auto") r.pendingAuto = null
+    r.pending = null
     save()
-    notifyRole("pulse.lead", { title: `Rule ${r.key} is now ${mode.replace("_", " ")}`, body: `${nameOf(s.constituentId)} · ${r.title}`, href: "/settings?tab=rules", tone: "info" }, s.constituentId)
-    await audit(s.constituentId, "pulse.rule_mode", r.key, mode)
+    await audit(s.constituentId, "pulse.rule_mode", r.key, `${from} → ${mode}`, reason.trim() || null)
     return "changed" as const
+  },
+  /** The lead approves or declines someone else's requested rule change (never their own). */
+  async decideRuleChange(id: string, approve: boolean, note = "") {
+    await latency()
+    const s = requireAal2()
+    if (!permsOf(s).has(P.RULES_MANAGE)) throw new ApiError("Only the lead switches rules", 403)
+    const d = load()
+    const r = d.rules.find((x) => x.id === id)
+    if (!r?.pending) throw new ApiError("Nothing is waiting on this rule", 409)
+    if (r.pending.by === s.constituentId) throw new ApiError("You asked for this. Someone else must approve it.", 403, "SOD_SELF_APPROVAL")
+    if (!approve && note.trim().length < 5) throw new ApiError("Say why you're declining", 422)
+    requireStepUp(s)
+    const p = r.pending
+    const from = r.mode
+    if (approve) r.mode = p.mode
+    r.pending = null
+    save()
+    notify(p.by, { title: approve ? `Rule ${r.key} is now ${MODE_LABEL[p.mode]}` : `Your change to rule ${r.key} was declined`, body: note.trim() || null, href: "/settings?tab=rules", tone: approve ? "good" : "bad" })
+    await audit(s.constituentId, approve ? "pulse.rule_change_approved" : "pulse.rule_change_declined", r.key, `${from} → ${p.mode} · asked by ${nameOf(p.by)}`, note.trim() || null)
   },
   async savePolicy(patch: { sla?: Record<Severity, number>; maxAccountLocks?: number; maxBlockHours?: number; allowlist?: { cidr: string; label: string }[] }, reason: string) {
     await latency()
@@ -681,12 +728,14 @@ export const mockPulse = {
   async summaries() {
     await latency()
     const s = requireAal2()
-    if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder", "pulse.board_viewer")) throw new ApiError("Not allowed", 403)
+    if (!permsOf(s).has(P.SUMMARY_READ)) throw new ApiError("Not allowed", 403)
     const d = load()
     const month = new Date().toISOString().slice(0, 7)
-    const list = has(s, "pulse.board_viewer") && !has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder") ? d.summaries.filter((x) => x.publishedAt) : d.summaries
+    // Board and UMS oversight see published summaries only; the technical team sees drafts too.
+    const boardView = !isTechnical(rolesOf(s.constituentId))
+    const list = boardView ? d.summaries.filter((x) => x.publishedAt) : d.summaries
     const draft = d.summaries.find((x) => x.month === month) ?? draftSummary(d, month)
-    return clone({ list, current: has(s, "pulse.board_viewer") && !isLead(s) && !draft.publishedAt ? null : draft })
+    return clone({ list, current: boardView && !draft.publishedAt ? null : draft })
   },
   async publishSummary(text: string) {
     await latency()
@@ -699,7 +748,7 @@ export const mockPulse = {
     const draft = draftSummary(d, month)
     d.summaries = [{ ...draft, text: text.trim(), publishedBy: s.constituentId, publishedAt: nowIso() }, ...d.summaries.filter((x) => x.month !== month)]
     save()
-    for (const u of DEMO_USERS.filter((x) => x.roles.includes("pulse.board_viewer"))) notify(u.constituentId, { title: `YPF Pulse summary for ${monthName(month)}`, body: `Risk level: ${draft.riskLevel}`, href: "/summary", tone: "info" })
+    for (const u of DEMO_USERS.filter((x) => x.roles.some((r) => r === "pulse.board_viewer" || r === "core.board_member"))) notify(u.constituentId, { title: `YPF Pulse summary for ${monthName(month)}`, body: `Risk level: ${draft.riskLevel}`, href: "/summary", tone: "info" })
     await audit(s.constituentId, "pulse.summary_published", month, draft.riskLevel)
   },
 
@@ -711,7 +760,9 @@ export const mockPulse = {
     const d = load()
     sweepReminders(d)
     const out: PulseTask[] = []
-    for (const a of d.alerts.filter((x) => x.status === "new")) out.push({ id: a.id, kind: "ALERT", title: a.title, detail: a.kind === "health" ? "Health alert: acknowledge it" : "Security alert: triage it", href: `/alerts/${a.id}`, at: a.lastAt, tone: a.severity === "critical" || a.severity === "high" ? "bad" : "warn" })
+    const sec = permsOf(s).has(P.ALERTS_READ)
+    for (const a of d.alerts.filter((x) => x.status === "new" && (sec || x.kind === "health"))) out.push({ id: a.id, kind: "ALERT", title: a.title, detail: a.kind === "health" ? "Health alert: acknowledge it" : "Security alert: triage it", href: `/alerts/${a.id}`, at: a.lastAt, tone: a.severity === "critical" || a.severity === "high" ? "bad" : "warn" })
+    if (permsOf(s).has(P.RULES_MANAGE)) for (const r of d.rules.filter((x) => x.pending && x.pending.by !== s.constituentId)) out.push({ id: `rule-${r.id}`, kind: "RULE", title: `Rule ${r.key}: switch to ${MODE_LABEL[r.pending!.mode]}?`, detail: `${nameOf(r.pending!.by)}: ${r.pending!.reason}`, href: "/settings?tab=rules", at: r.pending!.at, tone: r.pending!.mode === "auto" || r.pending!.mode === "off" ? "warn" : "info" })
     for (const f of d.findings.filter((x) => x.owner === s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) - Date.now() < 3 * 86_400_000)) out.push({ id: f.id, kind: "FINDING", title: `${f.ref}: ${f.title}`, detail: Date.parse(f.dueAt) < Date.now() ? "Overdue" : `Due ${new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, href: `/findings/${f.id}`, at: f.dueAt, tone: "warn" })
     if (has(s, "pulse.lead")) for (const f of d.findings.filter((x) => x.owner !== s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) < Date.now())) out.push({ id: `od-${f.id}`, kind: "FINDING", title: `Overdue: ${f.ref} (${firstName(f.owner)})`, detail: `${f.title} · ${Math.ceil((Date.now() - Date.parse(f.dueAt)) / 86_400_000)} days late`, href: `/findings/${f.id}`, at: f.dueAt, tone: "bad" })
     if (has(s, "pulse.lead", "pulse.analyst")) for (const l of d.leavers.filter((x) => !x.closedAt)) out.push({ id: l.id, kind: "LEAVER", title: `Leaver: ${l.person}`, detail: `${l.items.filter((i) => !i.done).length} access items to close`, href: "/access", at: l.lastDay, tone: "info" })
@@ -719,7 +770,7 @@ export const mockPulse = {
   },
   async notifications() { return myNotifications() },
   async markNotificationsRead(ids?: string[]) { await markRead(ids); save() },
-  async auditLog() { await latency(); const s = requireAal2(); if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Not allowed", 403); return auditLog() },
+  async auditLog() { await latency(); const s = requireAal2(); if (!permsOf(s).has(P.AUDIT)) throw new ApiError("Not allowed", 403); return auditLog() },
   async search() {
     await latency()
     const s = requireAal2()

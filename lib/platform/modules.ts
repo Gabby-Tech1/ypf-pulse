@@ -5,10 +5,22 @@
 import {
   Activity, Bell, BookOpen, Clock4, CreditCard, FileWarning, Gauge, Home, KeyRound, Laptop, Megaphone, PhoneCall, Plus, Rocket, Settings, ShieldBan, ShieldAlert, Siren, Server, Wrench, type LucideIcon,
 } from "lucide-react"
-import { P, type Permission } from "@/lib/permissions"
+import { isTechnical, P, type Permission } from "@/lib/permissions"
+import type { Role } from "@/lib/types"
 
 /** Whether someone may see an item: no rule, or they hold the permission (any of a list). */
 export const allowed = (need: Permission | Permission[] | undefined, can: (p: Permission) => boolean) => !need || (Array.isArray(need) ? need.some(can) : can(need))
+
+/**
+ * Where people outside the technical team may go: the summary and their
+ * updates. Board members who are also staff here (pulse.board_viewer) can
+ * clock in; UMS-only board members and the super admin aren't staff.
+ */
+export const boardPaths = (roles: readonly Role[]) => ["/summary", "/notifications", ...(roles.includes("pulse.board_viewer") ? ["/clock"] : [])]
+export const boardAllows = (href: string, roles: readonly Role[]) => isTechnical(roles) || boardPaths(roles).some((p) => href === p || href.startsWith(`${p}?`) || href.startsWith(`${p}/`))
+/** The menu rule everywhere (sidebar, search, quick actions). */
+export const visible = (item: { href: string; need?: Permission | Permission[] }, can: (p: Permission) => boolean, roles: readonly Role[]) =>
+  allowed(item.need, can) && boardAllows(item.href, roles)
 
 export interface NavItem {
   href: string

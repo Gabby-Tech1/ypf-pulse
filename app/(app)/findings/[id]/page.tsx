@@ -19,7 +19,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { pulse } from "@/lib/data"
 import { errorMessage, isStepUpError } from "@/lib/api-error"
 import { DEMO_USERS, nameOf } from "@/lib/mock/seed"
-import { P } from "@/lib/permissions"
+import { isTechnical, P } from "@/lib/permissions"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
@@ -73,7 +73,7 @@ export default function FindingPage({ params }: { params: Promise<{ id: string }
                 <div className="flex flex-wrap gap-2">
                   {f.status === "open" && <Button variant="outline" disabled={update.isPending} onClick={() => update.mutate({ status: "in_progress", note })}><Play /> Start work</Button>}
                   {f.status !== "fixed_pending_verify" && <Button disabled={update.isPending} onClick={() => update.mutate({ status: "fixed_pending_verify", note, rotated })}><CheckCircle2 /> Mark fixed</Button>}
-                  <Button variant="outline" disabled={verify.isPending} onClick={() => verify.mutate()}><RefreshCw className={cn(verify.isPending && "animate-spin")} /> Run verify scan</Button>
+                  {can(P.SCANS_RUN) && <Button variant="outline" disabled={verify.isPending} onClick={() => verify.mutate()}><RefreshCw className={cn(verify.isPending && "animate-spin")} /> Run verify scan</Button>}
                   {!f.issue && <Button variant="ghost" disabled={issue.isPending} onClick={() => issue.mutate()}><Github /> Create GitHub issue</Button>}
                   {note.trim() && <Button variant="ghost" onClick={() => update.mutate({ note })}>Add note only</Button>}
                 </div>
@@ -87,7 +87,7 @@ export default function FindingPage({ params }: { params: Promise<{ id: string }
         <aside className="space-y-4">
           <Section title="Details">
             <dl className="space-y-2.5 p-5 text-sm">
-              <Row k="Owner">{can(P.FALSE_POSITIVE) && open ? <Select value={f.owner} onValueChange={(v) => update.mutate({ owner: v })}><SelectTrigger size="sm" className="h-8 w-44"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => u.roles.some((r) => r !== "pulse.board_viewer")).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select> : nameOf(f.owner)}</Row>
+              <Row k="Owner">{can(P.FALSE_POSITIVE) && open ? <Select value={f.owner} onValueChange={(v) => update.mutate({ owner: v })}><SelectTrigger size="sm" className="h-8 w-44"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select> : nameOf(f.owner)}</Row>
               <Row k="Deadline">{new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}{open && <span className={cn("block text-xs", n < 0 ? "text-red-600" : "text-muted-foreground")}>{n < 0 ? `${-n} days late` : `in ${n} days`}</span>}</Row>
               <Row k="Why this severity"><span className="text-xs">{f.severityReason}</span></Row>
               <Row k="Asset">{f.asset?.name}</Row>

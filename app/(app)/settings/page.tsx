@@ -15,7 +15,9 @@ import { Callout, Field } from "@/components/kit/detail"
 import { rel, Section, SEV, when } from "@/components/pulse/bits"
 import { usePinFlow, useStepUp } from "@/components/step-up"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { pulse } from "@/lib/data"
 import { errorMessage, isStepUpError } from "@/lib/api-error"
 import { downloadCsv } from "@/lib/export"
@@ -59,23 +61,68 @@ function Rules() {
   const { me, can } = useSession()
   const withStepUp = useStepUp()
   const q = useQuery({ queryKey: ["rules"], queryFn: () => pulse.rules() })
-  const set = useMutation({ mutationFn: (v: { id: string; mode: Rule["mode"] }) => withStepUp(() => pulse.setRuleMode(v.id, v.mode), "Switch a rule to automatic"), onSuccess: (r) => { toast.success(r === "requested" ? "Asked for approval. A second person must approve switching it to automatic." : "Rule updated"); void qc.invalidateQueries({ queryKey: ["rules"] }) }, onError: (e) => { if (!isStepUpError(e)) toast.error(errorMessage(e)) } })
+  // A change that goes to someone else needs a reason; the lead's own direct changes need their PIN.
+  const [asking, setAsking] = useState<{ rule: Rule; mode: Rule["mode"] } | null>(null)
+  const [declining, setDeclining] = useState<Rule | null>(null)
+  const [text, setText] = useState("")
+  const refresh = () => { setAsking(null); setDeclining(null); setText(""); void qc.invalidateQueries({ queryKey: ["rules"] }) }
+  const fail = (e: unknown) => { if (!isStepUpError(e)) toast.error(errorMessage(e)) }
+  const manage = can(P.RULES_MANAGE)
+  const draft = can(P.RULES_DRAFT)
+  const set = useMutation({
+    mutationFn: (v: { id: string; mode: Rule["mode"]; reason: string; direct: boolean }) => v.direct ? withStepUp(() => pulse.setRuleMode(v.id, v.mode, v.reason), "Change a detection rule") : pulse.setRuleMode(v.id, v.mode, v.reason),
+    onSuccess: (r) => { toast.success(r === "requested" ? "Asked. Someone else approves it before it changes." : "Rule updated"); refresh() },
+    onError: fail,
+  })
+  const decide = useMutation({
+    mutationFn: (v: { id: string; approve: boolean; note: string }) => withStepUp(() => pulse.decideRuleChange(v.id, v.approve, v.note), v.approve ? "Approve a rule change" : "Decline a rule change"),
+    onSuccess: (_, v) => { toast.success(v.approve ? "Approved. The rule has changed." : "Declined"); refresh() },
+    onError: fail,
+  })
   if (q.error) return <ErrorState error={q.error} />
   if (!q.data) return <LoadingRows />
-  const edit = can(P.FALSE_POSITIVE)
+  // Leads change modes straight away (except to automatic); everyone else asks.
+  const pick = (r: Rule, m: Rule["mode"]) => (manage && m !== "auto" ? set.mutate({ id: r.id, mode: m, reason: "", direct: true }) : setAsking({ rule: r, mode: m }))
   return (
     <>
-      <Callout tone="info" title="How rules go live">New rules start in <strong>Watch only</strong>: they log what they would have done, so false alarms show up before anyone is affected. Switching a rule to <strong>automatic</strong> needs two people: one asks, the lead approves with their PIN.</Callout>
+      <Callout tone="info" title="How rules go live">New rules start in <strong>Watch only</strong>: they log what they would have done, so false alarms show up before anyone is affected. Analysts ask for a change and the lead switches it with their PIN. Switching a rule to <strong>automatic</strong> always needs two people, even for the lead.</Callout>
       <Section title="Detection rules">
-        <ul className="divide-y">{q.data.rules.map((r) => { const pending = (r as Rule & { pendingAuto?: string | null }).pendingAuto; return (
-          <li key={r.id} className="space-y-2 px-5 py-4">
-            <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{r.key}</span><span className="mr-auto font-medium">{r.title}</span><ToneBadge tone={SEV[r.severity].tone} dot={false}>{SEV[r.severity].label}</ToneBadge><ToneBadge tone={MODE[r.mode].tone}>{MODE[r.mode].label}</ToneBadge></div>
-            <p className="text-sm text-muted-foreground">{r.description} · <span className="font-mono text-xs">{r.params}</span> · {r.hits7d} hit{r.hits7d === 1 ? "" : "s"} in 7 days{r.autoActions.length ? ` · can automatically: ${r.autoActions.map((a) => a.replace("_", " ")).join(", ")}` : " · alert only"}</p>
-            {pending && r.mode !== "auto" && <p className="text-xs text-amber-700 dark:text-amber-300">{firstName(pending)} asked to switch this to automatic. {pending === me?.constituentId ? "Waiting for the lead." : can(P.POLICY) ? "You can approve it." : ""}</p>}
-            {edit && <div className="flex flex-wrap gap-1.5">{(["off", "dry_run", "alert", "auto"] as const).filter((m) => m !== "auto" || r.autoActions.length).map((m) => <Button key={m} size="sm" variant={r.mode === m ? "default" : "outline"} className="h-7" disabled={set.isPending || r.mode === m} onClick={() => set.mutate({ id: r.id, mode: m })}>{m === "auto" ? (pending && pending !== me?.constituentId && can(P.POLICY) ? "Approve automatic" : pending ? "Automatic (asked)" : "Ask for automatic") : MODE[m].label}</Button>)}</div>}
-          </li>
-        ) })}</ul>
+        <ul className="divide-y">{q.data.rules.map((r) => {
+          const p = r.pending
+          const mine = p?.by === me?.constituentId
+          return (
+            <li key={r.id} className="space-y-2 px-5 py-4">
+              <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-xs text-muted-foreground">{r.key}</span><span className="mr-auto font-medium">{r.title}</span><ToneBadge tone={SEV[r.severity].tone} dot={false}>{SEV[r.severity].label}</ToneBadge><ToneBadge tone={MODE[r.mode].tone}>{MODE[r.mode].label}</ToneBadge></div>
+              <p className="text-sm text-muted-foreground">{r.description} · <span className="font-mono text-xs">{r.params}</span> · {r.hits7d} hit{r.hits7d === 1 ? "" : "s"} in 7 days{r.autoActions.length ? ` · can automatically: ${r.autoActions.map((a) => a.replace("_", " ")).join(", ")}` : " · alert only"}</p>
+              {p && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-xs">
+                  <span className="flex-1 text-amber-800 dark:text-amber-200">{mine ? "You" : firstName(p.by)} asked to switch this to <strong>{MODE[p.mode].label}</strong> {rel(p.at)}: &ldquo;{p.reason}&rdquo;. {mine ? "Waiting for someone else to approve." : manage ? "" : "Waiting for the lead."}</span>
+                  {manage && !mine && <><Button size="sm" variant="outline" className="h-7" onClick={() => setDeclining(r)}>Decline</Button><Button size="sm" className="h-7" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, approve: true, note: "" })}><KeyRound /> Approve</Button></>}
+                </div>
+              )}
+              {(manage || draft) && <div className="flex flex-wrap gap-1.5">{(["off", "dry_run", "alert", "auto"] as const).filter((m) => m !== "auto" || r.autoActions.length).map((m) => <Button key={m} size="sm" variant={r.mode === m ? "default" : "outline"} className="h-7" disabled={set.isPending || r.mode === m} onClick={() => pick(r, m)}>{MODE[m].label}</Button>)}</div>}
+            </li>
+          )
+        })}</ul>
       </Section>
+      {asking && (
+        <Dialog open onOpenChange={(v) => !v && setAsking(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader><DialogTitle>Switch {asking.rule.key} to {MODE[asking.mode].label}?</DialogTitle><DialogDescription>{asking.mode === "auto" ? "Automatic actions affect real people, so a second person approves this with their PIN." : "The lead approves this with their PIN before it changes."}</DialogDescription></DialogHeader>
+            <Field label="Why" htmlFor="rule-why"><Textarea id="rule-why" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. 7 days in watch-only with no false alarms" /></Field>
+            <DialogFooter><Button variant="outline" onClick={() => setAsking(null)}>Cancel</Button><Button disabled={text.trim().length < 5 || set.isPending} onClick={() => set.mutate({ id: asking.rule.id, mode: asking.mode, reason: text, direct: false })}>Ask for approval</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+      {declining?.pending && (
+        <Dialog open onOpenChange={(v) => !v && setDeclining(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader><DialogTitle>Decline the change to {declining.key}?</DialogTitle><DialogDescription>{firstName(declining.pending.by)} sees your reason.</DialogDescription></DialogHeader>
+            <Field label="Why" htmlFor="rule-no"><Textarea id="rule-no" rows={3} value={text} onChange={(e) => setText(e.target.value)} /></Field>
+            <DialogFooter><Button variant="outline" onClick={() => setDeclining(null)}>Cancel</Button><Button variant="destructive" disabled={text.trim().length < 5 || decide.isPending} onClick={() => decide.mutate({ id: declining.id, approve: false, note: text })}>Decline with PIN</Button></DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   )
 }

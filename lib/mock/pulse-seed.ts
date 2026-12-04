@@ -6,7 +6,7 @@
  */
 import type { Action, AdminAccount, Alert, Asset, BoardSummary, Deploy, Device, ErrorSeries, Expiry, FailedJob, Finding, Heartbeat, IntegrityCheck, Leaver, Maintenance, OnCallWeek, Policy, Provider, QueueStat, RestoreDrill, Rule, Runbook, Service, SlowEndpoint, StatusPost } from "../pulse/types"
 
-export const SEED_VERSION = 3
+export const SEED_VERSION = 4
 
 export interface PulseSeed {
   version: number
@@ -25,7 +25,7 @@ export interface PulseSeed {
   slow: SlowEndpoint[]
   assets: Asset[]
   findings: Finding[]
-  rules: (Rule & { pendingAuto: string | null })[]
+  rules: Rule[]
   alerts: Alert[]
   actions: Action[]
   policy: Policy
@@ -180,16 +180,16 @@ export function makePulseSeed(): PulseSeed {
   ]
 
   const rules: PulseSeed["rules"] = [
-    { id: "r1", key: "R1", title: "Brute force on one account", description: "10 or more failed sign-ins to one account in 10 minutes", severity: "high", mode: "auto", autoActions: ["signin_throttle"], params: "≥ 10 failures / 10 min", hits7d: 3, pendingAuto: null },
-    { id: "r2", key: "R2", title: "Password stuffing from one address", description: "One IP tries 20 or more different accounts in 10 minutes", severity: "high", mode: "auto", autoActions: ["ip_block"], params: "≥ 20 accounts / 10 min · block 1 h", hits7d: 2, pendingAuto: null },
-    { id: "r3", key: "R3", title: "Impossible travel", description: "Sign-ins from two places too far apart for the time between them", severity: "high", mode: "alert", autoActions: [], params: "> 900 km/h", hits7d: 1, pendingAuto: null },
-    { id: "r4", key: "R4", title: "New device, then a sensitive action", description: "A sign-in from a new device followed within 1 hour by payments, bank details, exports or role changes", severity: "critical", mode: "auto", autoActions: ["session_stepup"], params: "within 1 h", hits7d: 0, pendingAuto: null },
-    { id: "r5", key: "R5", title: "Role or SoD change outside working hours", description: "Role grants or SoD overrides outside 07:00–19:00 Accra", severity: "medium", mode: "alert", autoActions: [], params: "07:00–19:00", hits7d: 1, pendingAuto: null },
-    { id: "r6", key: "R6", title: "Large export", description: "An export over 5,000 rows, or more than 5 exports in a day", severity: "medium", mode: "alert", autoActions: [], params: "> 5,000 rows or > 5 / day", hits7d: 0, pendingAuto: null },
-    { id: "r7", key: "R7", title: "Webhook signature failures", description: "5 or more failed signatures in 10 minutes (Paystack, platforms)", severity: "medium", mode: "alert", autoActions: [], params: "≥ 5 / 10 min", hits7d: 1, pendingAuto: null },
-    { id: "r8", key: "R8", title: "Vulnerability scanner pattern", description: "50 or more different missing pages per minute from one IP", severity: "medium", mode: "dry_run", autoActions: ["ip_block"], params: "≥ 50 distinct 404s / min", hits7d: 6, pendingAuto: "u-efe" },
-    { id: "r9", key: "R9", title: "Sign-in with a breached password", description: "The password appears in public breach lists (checked privately)", severity: "high", mode: "alert", autoActions: [], params: "HIBP k-anonymity", hits7d: 0, pendingAuto: null },
-    { id: "r10", key: "R10", title: "MFA reset, then a sensitive action", description: "Two-step sign-in reset followed within 24 h by a sensitive action", severity: "high", mode: "alert", autoActions: [], params: "within 24 h", hits7d: 0, pendingAuto: null },
+    { id: "r1", key: "R1", title: "Brute force on one account", description: "10 or more failed sign-ins to one account in 10 minutes", severity: "high", mode: "auto", autoActions: ["signin_throttle"], params: "≥ 10 failures / 10 min", hits7d: 3, pending: null },
+    { id: "r2", key: "R2", title: "Password stuffing from one address", description: "One IP tries 20 or more different accounts in 10 minutes", severity: "high", mode: "auto", autoActions: ["ip_block"], params: "≥ 20 accounts / 10 min · block 1 h", hits7d: 2, pending: null },
+    { id: "r3", key: "R3", title: "Impossible travel", description: "Sign-ins from two places too far apart for the time between them", severity: "high", mode: "alert", autoActions: [], params: "> 900 km/h", hits7d: 1, pending: null },
+    { id: "r4", key: "R4", title: "New device, then a sensitive action", description: "A sign-in from a new device followed within 1 hour by payments, bank details, exports or role changes", severity: "critical", mode: "auto", autoActions: ["session_stepup"], params: "within 1 h", hits7d: 0, pending: null },
+    { id: "r5", key: "R5", title: "Role or SoD change outside working hours", description: "Role grants or SoD overrides outside 07:00–19:00 Accra", severity: "medium", mode: "alert", autoActions: [], params: "07:00–19:00", hits7d: 1, pending: null },
+    { id: "r6", key: "R6", title: "Large export", description: "An export over 5,000 rows, or more than 5 exports in a day", severity: "medium", mode: "alert", autoActions: [], params: "> 5,000 rows or > 5 / day", hits7d: 0, pending: null },
+    { id: "r7", key: "R7", title: "Webhook signature failures", description: "5 or more failed signatures in 10 minutes (Paystack, platforms)", severity: "medium", mode: "alert", autoActions: [], params: "≥ 5 / 10 min", hits7d: 1, pending: null },
+    { id: "r8", key: "R8", title: "Vulnerability scanner pattern", description: "50 or more different missing pages per minute from one IP", severity: "medium", mode: "dry_run", autoActions: ["ip_block"], params: "≥ 50 distinct 404s / min", hits7d: 6, pending: { mode: "auto", by: "u-efe", at: new Date(Date.now() - 2 * 86_400_000).toISOString(), reason: "6 hits in 7 days, all real scanners; none from our own addresses" } },
+    { id: "r9", key: "R9", title: "Sign-in with a breached password", description: "The password appears in public breach lists (checked privately)", severity: "high", mode: "alert", autoActions: [], params: "HIBP k-anonymity", hits7d: 0, pending: null },
+    { id: "r10", key: "R10", title: "MFA reset, then a sensitive action", description: "Two-step sign-in reset followed within 24 h by a sensitive action", severity: "high", mode: "alert", autoActions: [], params: "within 24 h", hits7d: 0, pending: null },
   ]
 
   const alerts: Alert[] = [

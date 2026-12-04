@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { pulse } from "@/lib/data"
 import { P } from "@/lib/permissions"
-import { PULSE, allowed } from "@/lib/platform/modules"
+import { PULSE, visible } from "@/lib/platform/modules"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
@@ -131,7 +131,7 @@ function GtaiPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
 
 export function FloatingDock() {
   const pathname = usePathname()
-  const { can } = useSession()
+  const { can, me } = useSession()
   const gtaiAllowed = can(P.HEALTH_READ)
   const [menu, setMenu] = useState(false)
   const [clockOpen, setClockOpen] = useState(false)
@@ -139,7 +139,7 @@ export function FloatingDock() {
   const ref = useRef<HTMLDivElement>(null)
   const gtaiRef = useRef(gtaiAllowed)
   gtaiRef.current = gtaiAllowed
-  const actions = PULSE.actions.filter((a) => allowed(a.need, can))
+  const actions = PULSE.actions.filter((a) => visible(a, can, me?.roles ?? []))
   useEffect(() => setMenu(false), [pathname])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -161,7 +161,8 @@ export function FloatingDock() {
               <span className="flex size-9 items-center justify-center rounded-full bg-accent text-accent-foreground transition-colors group-hover:bg-primary group-hover:text-primary-foreground"><a.icon className="size-4" /></span>
             </Link>
           ))}
-          <ClockDockItem menu={menu} delay={0} onOpen={() => { setMenu(false); setClockOpen(true) }} />
+          {/* Only staff clock in: not UMS-only board members or the UMS super admin. */}
+          {me?.roles.some((r) => r.startsWith("pulse.")) && <ClockDockItem menu={menu} delay={0} onOpen={() => { setMenu(false); setClockOpen(true) }} />}
         </div>
         <div className="dock-in pointer-events-auto flex items-center gap-3">
           {gtaiAllowed && <button onClick={() => { setMenu(false); setGtai(true) }} className="group flex items-center gap-0 rounded-full border bg-card/90 py-1.5 pr-1.5 pl-1.5 shadow-lg backdrop-blur transition-all hover:gap-2 hover:pr-4 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-xl focus-visible:gap-2 focus-visible:pr-4" aria-label="Ask GTAI (Ctrl/⌘ J)">

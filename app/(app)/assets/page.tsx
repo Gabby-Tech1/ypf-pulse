@@ -15,7 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
 import { DEMO_USERS, nameOf } from "@/lib/mock/seed"
-import { P } from "@/lib/permissions"
+import { isTechnical, P } from "@/lib/permissions"
 import type { Asset } from "@/lib/pulse/types"
 import { useSession } from "@/lib/session"
 
@@ -93,7 +93,7 @@ function AddAsset({ onClose }: { onClose: () => void }) {
           </div>
           <Field label="Name" htmlFor="aa-n"><Input id="aa-n" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. donate.ypfafrica.org" /></Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Owner" htmlFor="aa-o"><Select value={f.owner} onValueChange={(v) => setF({ ...f, owner: v })}><SelectTrigger id="aa-o" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => u.roles.some((r) => r !== "pulse.board_viewer")).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></Field>
+            <Field label="Owner" htmlFor="aa-o"><Select value={f.owner} onValueChange={(v) => setF({ ...f, owner: v })}><SelectTrigger id="aa-o" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></Field>
             <Field label="Exposure" htmlFor="aa-e"><Select value={f.exposure} onValueChange={(v) => setF({ ...f, exposure: v as Asset["exposure"] })}><SelectTrigger id="aa-e" className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="internet">On the internet</SelectItem><SelectItem value="internal">Internal only</SelectItem></SelectContent></Select></Field>
           </div>
           <Field label="Data it holds (comma-separated)" htmlFor="aa-d"><Input id="aa-d" value={f.data} onChange={(e) => setF({ ...f, data: e.target.value })} placeholder="e.g. money, staff PII, children" /></Field>

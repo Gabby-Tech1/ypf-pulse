@@ -11,6 +11,8 @@ export type Role =
   | "pulse.engineer"
   | "pulse.responder"
   | "pulse.board_viewer"
+  | "core.board_member"
+  | "core.oversight_admin"
 
 export interface Me {
   constituentId: string

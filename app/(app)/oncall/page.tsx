@@ -16,7 +16,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
 import { DEMO_USERS, firstName, nameOf } from "@/lib/mock/seed"
-import { P } from "@/lib/permissions"
+import { isTechnical, P } from "@/lib/permissions"
 import type { Runbook } from "@/lib/pulse/types"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
@@ -41,7 +41,7 @@ export default function OnCallPage() {
             <span className="w-40"><span className="block font-medium">Week of {new Date(w.weekStart).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>{current && <ToneBadge tone="brand">This week</ToneBadge>}</span>
             {can(P.ONCALL) && !past ? <>
               <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Primary</span><Select value={w.primary} onValueChange={(v) => setWeek.mutate({ w: w.weekStart, p: v, b: w.backup })}><SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger><SelectContent>{RESPONDERS.map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></label>
-              <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Backup</span><Select value={w.backup} onValueChange={(v) => setWeek.mutate({ w: w.weekStart, p: w.primary, b: v })}><SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => u.roles.some((r) => r !== "pulse.board_viewer")).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></label>
+              <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Backup</span><Select value={w.backup} onValueChange={(v) => setWeek.mutate({ w: w.weekStart, p: w.primary, b: v })}><SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></label>
             </> : <span className="text-muted-foreground"><span className="font-medium text-foreground">{nameOf(w.primary)}</span> · backup {nameOf(w.backup)}</span>}
           </li>
         ) })}</ul>

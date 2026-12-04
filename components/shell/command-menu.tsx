@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { pulse } from "@/lib/data"
 import { formatMoney } from "@/lib/money"
 import { P } from "@/lib/permissions"
-import { MODULES, allowed } from "@/lib/platform/modules"
+import { MODULES, visible } from "@/lib/platform/modules"
 import { useSession } from "@/lib/session"
 
 export function useCommandMenu() {
@@ -37,7 +37,7 @@ const groupCls = "px-1 pb-2 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading
 
 export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const router = useRouter()
-  const { can } = useSession()
+  const { can, me } = useSession()
   const go = (href: string) => {
     onOpenChange(false)
     router.push(href)
@@ -64,7 +64,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
             {MODULES.filter((m) => m.status === "live").map((m) => (
               <div key={m.id}>
                 <Command.Group heading="Actions" className={groupCls}>
-                  {m.actions.filter((a) => allowed(a.need, can)).map((a) => (
+                  {m.actions.filter((a) => visible(a, can, me?.roles ?? [])).map((a) => (
                     <Command.Item key={a.id} value={`${a.label} ${a.description} ${(a.keywords ?? []).join(" ")}`} onSelect={() => go(a.href)} className={itemCls}>
                       <a.icon />
                       <span className="flex-1">{a.label}</span>
@@ -73,7 +73,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                   ))}
                 </Command.Group>
                 <Command.Group heading={`${m.name} pages`} className={groupCls}>
-                  {m.sections.flatMap((s) => s.items.filter((i) => allowed(i.need, can)).map((i) => (
+                  {m.sections.flatMap((s) => s.items.filter((i) => visible(i, can, me?.roles ?? [])).map((i) => (
                     <Command.Item key={i.href} value={`${i.label} ${s.label ?? ""} ${i.description ?? ""} ${(i.keywords ?? []).join(" ")}`} onSelect={() => go(i.href)} className={itemCls}>
                       <i.icon />
                       <span className="flex-1">{i.label}</span>

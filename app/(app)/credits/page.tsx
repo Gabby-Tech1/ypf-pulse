@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
+import { isTechnical } from "@/lib/permissions"
 import { DEMO_USERS, firstName, nameOf } from "@/lib/mock/seed"
 import type { Expiry, Provider } from "@/lib/pulse/types"
 import { cn } from "@/lib/utils"
@@ -141,7 +142,7 @@ function AddExpiry({ onClose }: { onClose: () => void }) {
         <div className="space-y-3">
           <Field label="What" htmlFor="ae-k"><Select value={kind} onValueChange={(v) => setKind(v as Expiry["kind"])}><SelectTrigger id="ae-k" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{Object.entries(KIND_LABEL).map(([k, l]) => <SelectItem key={k} value={k}>{l}</SelectItem>)}</SelectContent></Select></Field>
           <Field label="Name" htmlFor="ae-n"><Input id="ae-n" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. SMTP relay password (rotate by)" /></Field>
-          <div className="grid grid-cols-2 gap-3"><Field label="Date" htmlFor="ae-d"><Input id="ae-d" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Owner" htmlFor="ae-o"><Select value={owner} onValueChange={setOwner}><SelectTrigger id="ae-o" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => u.roles.some((r) => r !== "pulse.board_viewer")).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></Field></div>
+          <div className="grid grid-cols-2 gap-3"><Field label="Date" htmlFor="ae-d"><Input id="ae-d" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field><Field label="Owner" htmlFor="ae-o"><Select value={owner} onValueChange={setOwner}><SelectTrigger id="ae-o" className="w-full"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></Field></div>
         </div>
         <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={go.isPending} onClick={() => go.mutate()}>Add</Button></DialogFooter>
       </DialogContent>
