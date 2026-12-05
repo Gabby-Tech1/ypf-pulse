@@ -1,12 +1,9 @@
 import type { Metadata, Viewport } from "next"
-import { EB_Garamond, Geist_Mono, Inter } from "next/font/google"
 import type { ReactNode } from "react"
+import { inter, mono, serif } from "./fonts"
 import "./globals.css"
 import { Providers } from "./providers"
 
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" })
-const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-mono-face" })
-const serif = EB_Garamond({ subsets: ["latin"], variable: "--font-serif-face", weight: ["400", "500", "600"] })
 
 export const metadata: Metadata = {
   title: { default: "YPF Pulse", template: "%s · YPF Pulse" },
