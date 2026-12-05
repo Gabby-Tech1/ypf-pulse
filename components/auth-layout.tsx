@@ -3,14 +3,21 @@
 import type { ReactNode } from "react"
 import Image from "next/image"
 import { CheckCircle2, Lock, ShieldCheck, Sparkles } from "lucide-react"
+import { AuthBrandCarousel } from "@/components/auth-brand-carousel"
 
 /** Split-screen layout shared by every sign-in page. */
 export function AuthLayout({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   return (
     <main className="grid min-h-dvh bg-background lg:grid-cols-[1.05fr_1fr]">
-      <section className="relative hidden overflow-hidden bg-[#2a0f45] p-10 text-white lg:flex lg:flex-col">
-        <div aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_20%_10%,#6a2fa8_0%,transparent_55%),radial-gradient(ellipse_at_90%_90%,#FF7F0B55_0%,transparent_50%)]" />
-        <div aria-hidden className="absolute inset-0 opacity-[0.07] [background-image:linear-gradient(white_1px,transparent_1px),linear-gradient(90deg,white_1px,transparent_1px)] [background-size:44px_44px]" />
+      <section className="relative hidden overflow-hidden bg-[#2D1248] p-10 text-white lg:flex lg:flex-col">
+        {/* The YPF sign-in look, shared with the UMS: rotating photos of YPF's
+            work under a purple overlay so the words stay readable. */}
+        <AuthBrandCarousel />
+        <div aria-hidden className="absolute inset-0 bg-gradient-to-br from-[#4C1F78]/85 via-[#4C1F78]/80 to-[#2D1248]/85" />
+        <div aria-hidden className="absolute inset-0 opacity-10">
+          <div className="absolute top-20 left-20 size-64 rounded-full bg-[#FF7F0B] blur-3xl" />
+          <div className="absolute right-20 bottom-20 size-96 rounded-full bg-[#005F56] blur-3xl" />
+        </div>
         <div className="relative flex items-center gap-3">
           <Image src="/logo.png" alt="YPF Africa" width={40} height={40} className="rounded-xl bg-white p-1" />
           <div className="leading-tight"><p className="font-semibold">YPF Pulse</p><p className="text-xs text-white/60">Youths Pioneering a Future Africa</p></div>
@@ -28,14 +35,14 @@ export function AuthLayout({ children, footer }: { children: ReactNode; footer?:
             <div className="rounded-2xl border border-white/15 bg-white/10 p-4 shadow-2xl backdrop-blur-md">
               <div className="flex items-center gap-3">
                 <span className="flex size-9 items-center justify-center rounded-xl bg-white/15"><CheckCircle2 className="size-5 text-emerald-300" /></span>
-                <div className="min-w-0 flex-1"><p className="text-sm font-medium">Leave approved</p><p className="text-xs text-white/60">Annual leave · 5 days · Kojo approved</p></div>
-                <span className="font-mono text-sm">15 left</span>
+                <div className="min-w-0 flex-1"><p className="text-sm font-medium">Backup checked</p><p className="text-xs text-white/60">Nightly database backup · test restore passed</p></div>
+                <span className="font-mono text-sm">02:00</span>
               </div>
             </div>
             <div className="absolute bottom-2 left-24 w-60 rotate-2 rounded-2xl border border-white/15 bg-white/10 p-3 text-xs shadow-2xl backdrop-blur-md">
-              <p className="text-white/60">Hiring · Finance Assistant</p>
-              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/15"><div className="h-full w-[80%] rounded-full bg-[#FFA552]" /></div>
-              <p className="mt-1.5 text-white/80">Offer stage · 6 candidates</p>
+              <p className="text-white/60">Uptime · ums.ypfafrica.org</p>
+              <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/15"><div className="h-full w-[99%] rounded-full bg-[#FFA552]" /></div>
+              <p className="mt-1.5 text-white/80">99.9% this month · all checks green</p>
             </div>
           </div>
         </div>
