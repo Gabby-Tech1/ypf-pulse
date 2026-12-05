@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { errorMessage } from "@/lib/api-error"
 import { clock, workedHours, type ClockEntry, type Site } from "@/lib/clock/clock"
+import { DATA_SOURCE } from "@/lib/data"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
@@ -76,7 +77,7 @@ export function ClockPanel() {
   const done = () => void qc.invalidateQueries({ queryKey: ["clock"] })
   const payload = () => ({ photo, lat: l.loc?.lat ?? null, lng: l.loc?.lng ?? null, accuracy: l.loc?.accuracy ?? null, device: deviceName() })
   const cin = useMutation({ mutationFn: () => clock.clockIn(me!, { site, place, ...payload() }), onSuccess: (c) => { toast.success(c.flags.length ? "Clocked in. HR will check a couple of things." : "Clocked in. Have a good day!"); setPhoto(null); l.reset(); done() }, onError: (e) => toast.error(errorMessage(e)) })
-  const cout = useMutation({ mutationFn: () => clock.clockOut(me!, payload()), onSuccess: (c) => { toast.success(`Clocked out after ${hm(workedHours(c))}. Have a good evening!`); l.reset(); done() }, onError: (e) => toast.error(errorMessage(e)) })
+  const cout = useMutation({ mutationFn: () => clock.clockOut(me!, payload()), onSuccess: (c) => { toast.success(`Clocked out after ${hm(workedHours(c))}. Have a good evening!`); setPhoto(null); l.reset(); done() }, onError: (e) => toast.error(errorMessage(e)) })
   if (!q.data) return <p className="text-sm text-muted-foreground">Loading…</p>
   const { today: t, recent, sites, policy } = q.data
   const office = sites.find((x) => x.kind === "OFFICE")
@@ -110,8 +111,9 @@ export function ClockPanel() {
           {t.flags.length > 0 && <Note tone="warn" title="HR will check">{t.flags.join(" · ")}</Note>}
           {!t.out && (
             <>
-              {t.site !== "REMOTE" && <LocationStatus l={l} sites={sites} onDemo />}
-              <Button variant="outline" className="h-12 w-full text-base" disabled={(t.site !== "REMOTE" && policy.requireLocation && !l.loc) || cout.isPending} onClick={() => cout.mutate()}><LogOut /> Clock out</Button>
+              {policy.requirePhoto && <div><p className="mb-1.5 text-sm font-medium">1. Selfie</p><SelfieCamera photo={photo} onCapture={setPhoto} /></div>}
+              {t.site !== "REMOTE" && <div>{policy.requirePhoto && <p className="mb-1.5 text-sm font-medium">2. Location</p>}<LocationStatus l={l} sites={sites} onDemo /></div>}
+              <Button variant="outline" className="h-12 w-full text-base" disabled={(policy.requirePhoto && !photo) || (t.site !== "REMOTE" && policy.requireLocation && !l.loc) || cout.isPending} onClick={() => cout.mutate()}><LogOut /> Clock out</Button>
             </>
           )}
         </div>
@@ -121,7 +123,7 @@ export function ClockPanel() {
         {past.length === 0 ? <p className="text-sm text-muted-foreground">Nothing yet. Your days show here; only you and HR can see them.</p> : (
           <ul className="divide-y text-sm">{past.map((r: ClockEntry) => <li key={r.id} className="flex items-center justify-between gap-3 py-2"><span>{new Date(`${r.date}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })} · {SITE[r.site]}</span><span className="flex items-center gap-2 tabular-nums text-muted-foreground">{r.flags.length > 0 && <TriangleAlert className="size-3.5 text-amber-500" aria-label="HR will check" />}{time(r.in)}–{time(r.out)} · {r.out ? hm(workedHours(r)) : "no clock-out"}</span></li>)}</ul>
         )}
-        <p className="text-xs text-muted-foreground">HR turns these into your timesheet for payroll. Forgot to clock out? Tell HR and they&apos;ll fix the day. (Demo: saved in this browser only.)</p>
+        <p className="text-xs text-muted-foreground">HR turns these into your timesheet for payroll. Forgot to clock out? Tell HR and they&apos;ll fix the day.{DATA_SOURCE === "mock" && " (Demo: saved in this browser only.)"}</p>
       </section>
     </>
   )

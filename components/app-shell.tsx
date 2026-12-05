@@ -287,7 +287,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </DropdownMenuContent>
           </DropdownMenu>
         </header>
-        <main data-app-main className={cn("mx-auto w-full flex-1 space-y-6 px-4 pt-6 pb-28 transition-[max-width] duration-300 sm:px-6 lg:pt-8", collapsed ? "max-w-none lg:px-6" : "max-w-[1280px] lg:px-8")}>{children}</main>
+        <main data-app-main className={cn("mx-auto w-full flex-1 space-y-6 px-4 pt-6 pb-28 transition-[max-width] duration-300 sm:px-6 lg:pt-8", collapsed ? "max-w-none lg:px-6" : "max-w-[1600px] lg:px-8")}>{children}</main>
       </div>
       <CommandMenu open={cmd.open} onOpenChange={cmd.setOpen} />
       <FloatingDock />

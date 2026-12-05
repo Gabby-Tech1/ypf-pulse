@@ -12,6 +12,14 @@ import { DATA_SOURCE } from "@/lib/data"
 
 export interface Location { lat: number; lng: number; accuracy: number }
 
+/**
+ * Stand-ins for the camera and GPS: in the demo, and when running locally
+ * (`next dev`), where the browser may block both (e.g. Claude's browser pane,
+ * or a Mac with Location Services off). Never in a production build.
+ */
+const STAND_INS = DATA_SOURCE === "mock" || process.env.NODE_ENV === "development"
+const STAND_IN_LABEL = DATA_SOURCE === "mock" ? "Demo only" : "Local testing only"
+
 /** Live camera with a capture button. Returns a small JPEG (about 320 px) as a data URL. */
 export function SelfieCamera({ onCapture, photo }: { onCapture: (dataUrl: string | null) => void; photo: string | null }) {
   const video = useRef<HTMLVideoElement>(null)
@@ -84,7 +92,7 @@ export function SelfieCamera({ onCapture, photo }: { onCapture: (dataUrl: string
         {state === "error" && <div className="space-y-2 p-4 text-center text-sm"><TriangleAlert className="mx-auto size-6 text-[color:var(--attention)]" /><p>{error}</p><Button size="sm" variant="outline" onClick={() => void start()}>Try again</Button></div>}
       </div>
       {state === "live" && <Button className="w-full" onClick={capture}><Camera /> Capture</Button>}
-      {state === "error" && DATA_SOURCE === "mock" && <Button size="sm" variant="ghost" className="w-full" onClick={demoPhoto}>Demo only: use a placeholder photo</Button>}
+      {state === "error" && STAND_INS && <Button size="sm" variant="outline" className="w-full border-dashed" onClick={demoPhoto}><Camera /> {STAND_IN_LABEL}: use a placeholder photo</Button>}
     </div>
   )
 }
@@ -116,8 +124,8 @@ export function LocationStatus({ l, sites, onDemo }: { l: ReturnType<typeof useL
         <span className="flex-1">{l.state === "found" && l.loc ? `Location found (±${Math.round(l.loc.accuracy)} m)` : l.state === "finding" ? "Finding your location…" : l.state === "error" ? l.error : "Your location is checked against YPF's work sites."}</span>
         {(l.state === "idle" || l.state === "error") && <Button size="sm" variant="outline" onClick={l.find}>Share location</Button>}
       </div>
-      {l.state === "error" && onDemo && DATA_SOURCE === "mock" && (
-        <div className="flex flex-wrap gap-1.5"><span className="text-xs text-muted-foreground">Demo only: pretend to be at</span>{sites.slice(0, 2).map((x) => <Button key={x.name} size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => l.demo({ lat: x.lat + 0.0003, lng: x.lng, accuracy: 18 })}>{x.name.split(",")[0]}</Button>)}<Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => l.demo({ lat: 5.6037, lng: -0.187, accuracy: 30 })}>Somewhere else</Button></div>
+      {l.state === "error" && onDemo && STAND_INS && (
+        <div className="flex flex-wrap gap-1.5"><span className="text-xs text-muted-foreground">{STAND_IN_LABEL}: pretend to be at</span>{sites.slice(0, 2).map((x) => <Button key={x.name} size="sm" variant="outline" className="h-7 border-dashed px-2 text-xs" onClick={() => l.demo({ lat: x.lat + 0.0003, lng: x.lng, accuracy: 18 })}>{x.name.split(",")[0]}</Button>)}<Button size="sm" variant="outline" className="h-7 border-dashed px-2 text-xs" onClick={() => l.demo({ lat: 5.6037, lng: -0.187, accuracy: 30 })}>Somewhere else</Button></div>
       )}
     </div>
   )

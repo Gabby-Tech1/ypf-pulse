@@ -10,6 +10,12 @@ import { isTechnical, P } from "@/lib/permissions"
 import { boardAllows } from "@/lib/platform/modules"
 import { useSession } from "@/lib/session"
 
+/** Sign-in, then back to the page that was asked for (e.g. a link from the UMS). */
+const toLogin = () => {
+  const here = window.location.pathname + window.location.search
+  return here === "/" ? "/login" : `/login?next=${encodeURIComponent(here)}`
+}
+
 /**
  * Everything in YPF Pulse needs a signed-in, two-step-verified session and a
  * Pulse role. Each YPF team works in its own app, so staff without a Pulse role
@@ -22,7 +28,7 @@ export default function SignedInLayout({ children }: { children: ReactNode }) {
   // Board members (Pulse or UMS) and the UMS super admin see only the monthly summary.
   const boardOnly = !!me && !isTechnical(me.roles) && can(P.SUMMARY_READ)
   useEffect(() => {
-    if (status === "signed-out" || status === "needs-mfa") router.replace("/login")
+    if (status === "signed-out" || status === "needs-mfa") router.replace(toLogin())
   }, [status, router])
   useEffect(() => {
     if (boardOnly && me && !boardAllows(path, me.roles)) router.replace("/summary")
@@ -30,7 +36,7 @@ export default function SignedInLayout({ children }: { children: ReactNode }) {
   if (status !== "ready") {
     return <div className="flex min-h-dvh items-center justify-center"><Skeleton className="h-8 w-48" /></div>
   }
-  if (me && !isTechnical(me.roles) && !can(P.SUMMARY_READ)) return <NoAccess name={me.fullName.split(" ")[0]} onSignOut={() => void signOut().then(() => router.replace("/login"))} />
+  if (me && !isTechnical(me.roles) && !can(P.SUMMARY_READ)) return <NoAccess name={me.fullName.split(" ")[0]} onSignOut={() => void signOut().then(() => router.replace(toLogin()))} />
   return <ConfirmProvider><AppShell>{children}</AppShell></ConfirmProvider>
 }
 

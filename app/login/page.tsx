@@ -17,6 +17,12 @@ import { useSession } from "@/lib/session"
 
 type Step = "password" | "code" | "recovery" | "enrol" | "codes"
 
+/** Where to go after signing in: the page that was asked for, if it's one of this app's own pages. */
+function nextPage() {
+  const next = new URLSearchParams(window.location.search).get("next")
+  return next && next.startsWith("/") && !next.startsWith("//") && !next.startsWith("/login") ? next : "/"
+}
+
 export default function LoginPage() {
   const router = useRouter()
   const { status, refresh } = useSession()
@@ -33,7 +39,7 @@ export default function LoginPage() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[]>([])
 
   useEffect(() => {
-    if (status === "ready") router.replace("/")
+    if (status === "ready") router.replace(nextPage())
     if (status === "needs-mfa") setStep("code")
   }, [status, router])
 
@@ -79,7 +85,7 @@ export default function LoginPage() {
 
   async function finish() {
     await refresh()
-    router.replace("/")
+    router.replace(nextPage())
   }
 
   async function verify(value: string) {
@@ -88,7 +94,7 @@ export default function LoginPage() {
     try {
       await auth.verifyMfa(value)
       await refresh()
-      router.replace("/")
+      router.replace(nextPage())
     } catch (err) {
       setError(errorMessage(err))
       setCode("")
