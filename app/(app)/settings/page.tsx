@@ -5,6 +5,7 @@
  * auto-blocking policy and kill switch, fix deadlines, your approval PIN, and
  * the audit log. Policy changes need the lead's PIN and a reason.
  */
+import { AuditLogView, pageLocally } from "@/components/audit-log-view"
 import { Suspense, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
@@ -205,16 +206,19 @@ function Pin() {
 }
 
 function Audit() {
-  const q = useQuery({ queryKey: ["audit"], queryFn: () => pulse.auditLog() })
-  const [find, setFind] = useState("")
-  if (!q.data) return q.error ? <ErrorState error={q.error} /> : <LoadingRows />
-  const rows = q.data.filter((e) => !find || `${e.action} ${e.target} ${e.detail ?? ""} ${e.reason ?? ""} ${nameOf(e.actor)}`.toLowerCase().includes(find.toLowerCase()))
+  const label = (a: string) => a.replace(/^pulse\./, "").replace(/[._]/g, " ")
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-2"><Input className="h-9 w-64" value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search the log" aria-label="Search the log" /><Button size="sm" variant="outline" className="ml-auto" disabled={!rows.length} onClick={() => downloadCsv("ypf-pulse-audit", ["When", "Who", "Action", "Target", "Detail", "Reason", "Hash"], rows.map((e) => [e.at, nameOf(e.actor), e.action, e.target, e.detail ?? "", e.reason ?? "", e.hash]))}><Download /> Export CSV</Button></div>
-      <Section title={`${rows.length} event${rows.length === 1 ? "" : "s"}`} description="Hash-chained: each entry is sealed to the one before it">
-        {rows.length === 0 ? <p className="p-5 text-sm text-muted-foreground">Nothing recorded yet. Actions you take in Pulse appear here.</p> : <ul className="divide-y">{rows.slice(0, 200).map((e) => <li key={e.id} className="flex gap-3 px-5 py-3 text-sm"><div className="min-w-0 flex-1"><p><span className="font-medium">{nameOf(e.actor)}</span> · {e.action.replace(/^pulse\./, "").replace(/[._]/g, " ")} · <span className="text-muted-foreground">{e.target}</span></p>{e.detail && <p className="text-xs break-all text-muted-foreground">{e.detail}</p>}{e.reason && <p className="mt-1 rounded-lg bg-muted px-2.5 py-1 text-xs">“{e.reason}”</p>}</div><span className="shrink-0 text-xs text-muted-foreground">{when(e.at)}</span></li>)}</ul>}
-      </Section>
-    </>
+    <Section title="Audit log" description="Hash-chained: each entry is sealed to the one before it">
+      <div className="p-4 sm:p-5">
+        <AuditLogView
+          queryKey={["pulse"]}
+          load={async (p) => pageLocally(await pulse.auditLog(), p, (e) => `${nameOf(e.actor)} ${label(e.action)} ${e.target} ${e.detail ?? ""} ${e.reason ?? ""}`)}
+          nameOf={nameOf}
+          label={label}
+          csvName="ypf-pulse-audit"
+          emptyText="Nothing recorded yet. Actions you take in Pulse appear here."
+        />
+      </div>
+    </Section>
   )
 }

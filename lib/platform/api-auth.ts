@@ -60,7 +60,15 @@ export type MfaEnrolment = {
   secret: string
 }
 
-export function createApiAuth<Role extends string>(app: SuiteApiAppId, appName: string) {
+/**
+ * How an app confirms approvals and money movements: "pin" = the person's own
+ * approval PIN (Finance), "code" = a fresh authenticator code.
+ */
+export type ApprovalMethod = "pin" | "code"
+
+type PinStatus = { set: boolean; length: 4 | 6 | null; setAt: string | null; lockedUntil: string | null; attemptsLeft: number }
+
+export function createApiAuth<Role extends string>(app: SuiteApiAppId, appName: string, approvals: ApprovalMethod = "code") {
   const noAccess = () =>
     new ApiError(
       `Your account doesn't have access to YPF ${appName} yet. Ask an admin to give you a ${appName} role.`,
@@ -130,24 +138,44 @@ export function createApiAuth<Role extends string>(app: SuiteApiAppId, appName: 
       await apiFetch("/auth/forgot-password", { body: { email: email.trim() } })
     },
 
-    // ── Approvals: authenticator code instead of a PIN ──
-    async pinStatus() {
-      return { set: true, length: 6 as const, lockedUntil: null as string | null, attemptsLeft: 5, setAt: null as string | null }
+    // ── Approvals ──
+    // "pin": the approval PIN kept by ypf-backend (/core/pin). "code": the
+    // 6-digit authenticator code stands in for a PIN.
+    approvals,
+
+    async pinStatus(): Promise<{ set: boolean; length: 4 | 6; lockedUntil: string | null; attemptsLeft: number; setAt: string | null }> {
+      if (approvals === "code") return { set: true, length: 6, lockedUntil: null, attemptsLeft: 5, setAt: null }
+      const s = await apiFetch<PinStatus>("/core/pin")
+      return { set: s.set, length: s.length ?? 6, lockedUntil: s.lockedUntil, attemptsLeft: s.attemptsLeft, setAt: s.setAt }
     },
-    /** "PIN" here is the 6-digit authenticator code; it refreshes the step-up. */
-    async verifyPin(code: string): Promise<void> {
-      await apiFetch("/core/mfa/verify", { body: { code: code.replace(/\s/g, "") } })
+    /** Confirms one action: the approval PIN, or (code apps) the authenticator code. */
+    async verifyPin(value: string): Promise<void> {
+      if (approvals === "code") {
+        await apiFetch("/core/mfa/verify", { body: { code: value.replace(/\s/g, "") } })
+        return
+      }
+      await apiFetch("/core/pin/verify", { body: { pin: value } })
     },
-    async createPin(_pin: string, _authenticatorCode: string): Promise<void> {
-      throw new ApiError("Approvals use your authenticator code; there's no separate PIN to set.", 400, "NO_PIN")
+    /** First PIN; call right after verifyMfa (the backend wants a fresh authenticator check). */
+    async createPin(pin: string, _authenticatorCode: string): Promise<void> {
+      if (approvals === "code") throw new ApiError("Approvals use your authenticator code; there's no separate PIN to set.", 400, "NO_PIN")
+      await apiFetch("/core/pin", { body: { pin } })
     },
-    async changePin(_current: string, _next: string): Promise<void> {
-      throw new ApiError("Approvals use your authenticator code; there's no separate PIN to change.", 400, "NO_PIN")
+    async changePin(current: string, next: string): Promise<void> {
+      if (approvals === "code") throw new ApiError("Approvals use your authenticator code; there's no separate PIN to change.", 400, "NO_PIN")
+      await apiFetch("/core/pin/change", { body: { current, pin: next } })
     },
-    async resetPin(_authenticatorCode: string, _next: string): Promise<void> {
-      throw new ApiError("Approvals use your authenticator code; there's no separate PIN to reset.", 400, "NO_PIN")
+    /** Forgotten or locked; call right after verifyMfa. */
+    async resetPin(_authenticatorCode: string, next: string): Promise<void> {
+      if (approvals === "code") throw new ApiError("Approvals use your authenticator code; there's no separate PIN to reset.", 400, "NO_PIN")
+      await apiFetch("/core/pin/reset", { body: { pin: next } })
     },
-    pinProblem(_pin: string): string | null {
+    /** Same rules as the backend, so a weak PIN is caught before it's sent. */
+    pinProblem(pin: string): string | null {
+      if (!/^(\d{4}|\d{6})$/.test(pin)) return "Use 4 or 6 digits"
+      if (/^(\d)\1+$/.test(pin)) return "Don't use the same digit throughout"
+      if ("0123456789".includes(pin) || "9876543210".includes(pin)) return "Avoid counting up or down (like 1234)"
+      if (pin.length === 6 && pin.slice(0, 3) === pin.slice(3)) return "Avoid repeating patterns (like 123123)"
       return null
     },
   }
