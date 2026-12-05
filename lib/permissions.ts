@@ -43,9 +43,10 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   "pulse.engineer": [...TECH, P.HEALTH_MANAGE, P.JOBS_RETRY, P.FINDINGS_UPDATE, P.SCANS_RUN],
   "pulse.responder": [...TECH, P.STATUS_POST, P.JOBS_RETRY, P.FINDINGS_ALL, P.ALERTS_READ, P.ALERTS, P.BLOCKS_LIFT, P.ACTIONS_HIGH, P.INCIDENTS],
   "pulse.board_viewer": [P.SUMMARY_READ],
-  // Oversight from the UMS: the monthly summary only.
+  // Oversight from the UMS. The board sees the monthly summary only. The UMS
+  // super admin reads everything, as in Finance, and changes nothing.
   "core.board_member": [P.SUMMARY_READ],
-  "core.oversight_admin": [P.SUMMARY_READ],
+  "core.oversight_admin": [P.HEALTH_READ, P.FINDINGS_READ, P.FINDINGS_ALL, P.ALERTS_READ, P.SUMMARY_READ, P.AUDIT],
 }
 
 export function permissionsFor(roles: Role[]): Set<Permission> {

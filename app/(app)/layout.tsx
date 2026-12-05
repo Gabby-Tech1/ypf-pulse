@@ -31,7 +31,7 @@ export default function SignedInLayout({ children }: { children: ReactNode }) {
     if (status === "signed-out" || status === "needs-mfa") router.replace(toLogin())
   }, [status, router])
   useEffect(() => {
-    if (boardOnly && me && !boardAllows(path, me.roles)) router.replace("/summary")
+    if (boardOnly && me && !boardAllows(path, me.roles, can)) router.replace("/summary")
   }, [boardOnly, me, path, router])
   if (status !== "ready") {
     return <div className="flex min-h-dvh items-center justify-center"><Skeleton className="h-8 w-48" /></div>

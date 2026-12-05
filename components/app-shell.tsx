@@ -12,7 +12,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { useTheme } from "next-themes"
-import { Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleHelp, LogOut, Settings, Menu, Moon, OctagonAlert, PanelLeftClose, PanelLeftOpen, RotateCcw, Search, Sun, X } from "lucide-react"
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleHelp, LogOut, Settings, Menu, Moon, OctagonAlert, PanelLeftClose, PanelLeftOpen, RotateCcw, Search, Sun, X } from "lucide-react"
 import { FloatingDock } from "@/components/floating-dock"
 import { ProfileMenu } from "@/components/shell/profile-menu"
 import { CommandMenu, useCommandMenu } from "@/components/shell/command-menu"
@@ -23,8 +23,11 @@ import { DATA_SOURCE, pulse, resetMockData } from "@/lib/data"
 import { nameOf } from "@/lib/mock/seed"
 import { formatDateTime } from "@/lib/money"
 import { ROLE_LABELS } from "@/lib/permissions"
-import { FINANCE, MODULES, locate, moduleFor, visible } from "@/lib/platform/modules"
+import { FINANCE, locate, moduleFor, visible } from "@/lib/platform/modules"
 import { useSession } from "@/lib/session"
+import { SUITE, suiteUrl } from "@/lib/platform/suite"
+
+const APP_ID = "pulse"
 import { cn } from "@/lib/utils"
 
 const initials = (name: string) => name.split(" ").map((p) => p[0]).slice(0, 2).join("")
@@ -51,9 +54,16 @@ function useCollapsed(): [boolean, (v: boolean) => void] {
   ]
 }
 
+/** The role prefixes that give someone access to each YPF app. Each team works only in its own app; UMS oversight roles (core.*) belong to the UMS. */
+const APP_ROLE: Record<string, string[]> = { ums: ["ums.", "core."], finance: ["finance."], people: ["hr."], studio: ["studio."], pulse: ["pulse."] }
+
 function ModuleSwitcher({ collapsed }: { collapsed: boolean }) {
   const pathname = usePathname()
   const current = moduleFor(pathname)
+  const { me } = useSession()
+  // Live: the backend says which apps this person can open. Demo: guess from the roles.
+  const opens = (id: string) => (me?.apps ? me.apps.includes(id) : (me?.roles ?? []).some((r) => (APP_ROLE[id] ?? [`${id}.`]).some((p) => r.startsWith(p))))
+  const mine = SUITE.filter((a) => a.id === APP_ID || (a.status === "live" && opens(a.id)))
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -71,24 +81,23 @@ function ModuleSwitcher({ collapsed }: { collapsed: boolean }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-72">
-        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">YPF apps</DropdownMenuLabel>
-        {MODULES.map((m) => (
-          <DropdownMenuItem key={m.id} disabled={m.status !== "live"} asChild={m.status === "live"} className="items-start gap-3 py-2">
-            {m.status === "live" ? (
-              <Link href={m.basePath}>
-                <span className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-accent text-accent-foreground"><m.icon className="size-4" /></span>
-                <span className="flex-1"><span className="block font-medium">{m.name}</span><span className="block text-xs text-muted-foreground">{m.tagline}</span></span>
-                {m.id === current.id && <Check className="mt-1 size-4 text-primary" />}
-              </Link>
-            ) : (
-              <>
-                <span className="mt-0.5 flex size-8 items-center justify-center rounded-md bg-muted"><m.icon className="size-4" /></span>
-                <span className="flex-1"><span className="block font-medium">{m.name}</span><span className="block text-xs text-muted-foreground">{m.tagline}</span></span>
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide">Soon</span>
-              </>
-            )}
-          </DropdownMenuItem>
-        ))}
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{mine.length > 1 ? "Your YPF apps · one login" : "Your YPF app"}</DropdownMenuLabel>
+        {mine.map((a) => {
+          const here = a.id === APP_ID
+          const live = here || a.status === "live"
+          const body = (
+            <>
+              <span className={cn("mt-0.5 flex size-8 items-center justify-center rounded-md", live ? "bg-accent text-accent-foreground" : "bg-muted")}><a.icon className="size-4" /></span>
+              <span className="flex-1"><span className="block font-medium">{a.name}</span><span className="block text-xs text-muted-foreground">{a.tagline}</span></span>
+              {here ? <Check className="mt-1 size-4 text-primary" /> : !live ? <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide">Soon</span> : <ArrowUpRight className="mt-1 size-3.5 text-muted-foreground" />}
+            </>
+          )
+          return (
+            <DropdownMenuItem key={a.id} disabled={!live} asChild={live} className="items-start gap-3 py-2">
+              {!live ? <span className="flex w-full items-start gap-3">{body}</span> : here ? <Link href="/">{body}</Link> : <a href={suiteUrl(a)}>{body}</a>}
+            </DropdownMenuItem>
+          )
+        })}
       </DropdownMenuContent>
     </DropdownMenu>
   )

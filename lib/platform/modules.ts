@@ -17,10 +17,23 @@ export const allowed = (need: Permission | Permission[] | undefined, can: (p: Pe
  * clock in; UMS-only board members and the super admin aren't staff.
  */
 export const boardPaths = (roles: readonly Role[]) => ["/summary", "/notifications", ...(roles.includes("pulse.board_viewer") ? ["/clock"] : [])]
-export const boardAllows = (href: string, roles: readonly Role[]) => isTechnical(roles) || boardPaths(roles).some((p) => href === p || href.startsWith(`${p}?`) || href.startsWith(`${p}/`))
+const under = (path: string, base: string) => (base === "/" ? path === "/" : path === base || path.startsWith(`${base}/`))
+/**
+ * The UMS super admin isn't on the technical team but reads everything here,
+ * view only: every page guarded by a read right they hold (given `can`).
+ * The backend refuses any change.
+ */
+const superAdminReads = (path: string, can: (p: Permission) => boolean) =>
+  PULSE.sections.some((s) => s.items.some((i) => i.need && allowed(i.need, can) && under(path, i.href)))
+export const boardAllows = (href: string, roles: readonly Role[], can?: (p: Permission) => boolean) => {
+  if (isTechnical(roles)) return true
+  const path = href.split("?")[0].split("#")[0]
+  if (boardPaths(roles).some((p) => under(path, p))) return true
+  return !!can && roles.includes("core.oversight_admin") && superAdminReads(path, can)
+}
 /** The menu rule everywhere (sidebar, search, quick actions). */
 export const visible = (item: { href: string; need?: Permission | Permission[] }, can: (p: Permission) => boolean, roles: readonly Role[]) =>
-  allowed(item.need, can) && boardAllows(item.href, roles)
+  allowed(item.need, can) && boardAllows(item.href, roles, can)
 
 export interface NavItem {
   href: string

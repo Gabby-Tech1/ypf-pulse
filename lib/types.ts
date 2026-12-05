@@ -20,6 +20,8 @@ export interface Me {
   email: string
   title: string
   roles: Role[]
+  /** The YPF apps this person can open (from /core/me). Absent in demo mode. */
+  apps?: string[]
 }
 
 export interface SessionState {
