@@ -49,6 +49,7 @@ type CoreMe = {
   constituentId: string
   fullName: string
   email: string
+  photoUrl?: string | null
   session: { aal: 1 | 2; mfaVerifiedAt: string | null }
   mfa: { enrolled: boolean }
   apps: Record<SuiteApiAppId | "ums", AppAccess>
@@ -112,7 +113,7 @@ export function createApiAuth<Role extends string>(app: SuiteApiAppId, appName: 
     },
 
     async me(): Promise<{
-      me: { constituentId: string; fullName: string; email: string; title: string; roles: Role[]; apps: string[] }
+      me: { constituentId: string; fullName: string; email: string; title: string; photoUrl?: string | null; roles: Role[]; apps: string[] }
       session: { aal: 1 | 2; mfaVerifiedAt: string | null }
     } | null> {
       let me: CoreMe
@@ -125,7 +126,7 @@ export function createApiAuth<Role extends string>(app: SuiteApiAppId, appName: 
       const access = me.apps[app]
       if (!access?.access) return null
       return {
-        me: { constituentId: me.constituentId, fullName: me.fullName, email: me.email, title: "", roles: access.roles as Role[], apps: Object.entries(me.apps).filter(([, a]) => a.access).map(([id]) => id) },
+        me: { constituentId: me.constituentId, fullName: me.fullName, email: me.email, title: "", photoUrl: me.photoUrl ?? null, roles: access.roles as Role[], apps: Object.entries(me.apps).filter(([, a]) => a.access).map(([id]) => id) },
         session: { aal: me.session.aal, mfaVerifiedAt: me.session.mfaVerifiedAt },
       }
     },
