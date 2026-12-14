@@ -5,13 +5,17 @@
  *
  * Wrap the action in `withStepUp(action, purpose)`. If the server answers
  * PIN_REQUIRED, the phone pad asks for the PIN; if the person has no PIN
- * yet (PIN_NOT_SET), it walks them through creating one. Then the action is
- * retried once. The server treats each PIN confirmation as single-use.
+ * yet (PIN_NOT_SET, or the status says so), it walks them through creating
+ * one and then asks for it once for the action. Then the action is retried
+ * once. The server treats each PIN confirmation as single-use.
+ * Requests that aren't wrapped get the same treatment from the request layer.
  */
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { PinFlow, type PinFlowMode } from "@/components/pin-flow"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { ApiError, isStepUpError } from "@/lib/api-error"
+import { auth } from "@/lib/data"
+import { registerStepUp } from "@/lib/step-up-bridge"
 import { useSession } from "@/lib/session"
 
 type WithStepUp = <T>(action: () => Promise<T>, purpose?: string) => Promise<T>
@@ -33,17 +37,40 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
     return new Promise<void>((resolve, reject) => (pending.current = { resolve, reject }))
   }, [])
 
+  /** Which journey a refusal needs: creating the PIN first if there is none, else entering it. */
+  const journeyFor = useCallback(async (code: string | undefined): Promise<PinFlowMode> => {
+    if (code === "PIN_NOT_SET") return "setup"
+    const status = await auth.pinStatus().catch(() => null)
+    return status && !status.set ? "setup" : "confirm"
+  }, [])
+
+  /** Runs the journey; a brand-new PIN is then entered once for the action that asked for it. */
+  const confirmFor = useCallback(
+    async (code: string | undefined, why?: string) => {
+      const m = await journeyFor(code)
+      await openPin(m, why)
+      if (m === "setup") await openPin("confirm", why)
+    },
+    [openPin, journeyFor],
+  )
+
+  // Any request the backend refuses for want of the PIN opens the pad (lib/api/http.ts).
+  useEffect(() => {
+    registerStepUp((code) => confirmFor(code))
+    return () => registerStepUp(null)
+  }, [confirmFor])
+
   const withStepUp = useCallback<WithStepUp>(
     async (action, why) => {
       try {
         return await action()
       } catch (e) {
-        if (!isStepUpError(e)) throw e
-        await openPin((e as ApiError).code === "PIN_NOT_SET" ? "setup" : "confirm", why)
+        if (!isStepUpError(e) || (e as ApiError).code === "STEP_UP_CANCELLED") throw e
+        await confirmFor((e as ApiError).code, why)
         return action()
       }
     },
-    [openPin],
+    [confirmFor],
   )
 
   const done = () => {

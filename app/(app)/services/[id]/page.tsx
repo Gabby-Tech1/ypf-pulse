@@ -4,22 +4,29 @@
 import { use, useState } from "react"
 import Link from "next/link"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowLeft, BookOpen, CheckCircle2, ExternalLink, Megaphone, RefreshCw, Rocket, XCircle } from "lucide-react"
+import { ArrowLeft, BookOpen, CheckCircle2, ExternalLink, Megaphone, Pencil, RefreshCw, Rocket, Trash2, XCircle } from "lucide-react"
 import { toast } from "sonner"
 import { ToneBadge } from "@/components/common"
 import { DetailState } from "@/components/kit/detail"
-import { minuteLabel, msFormat, rel, Section, SEV, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
+import { avgUptime, minuteLabel, msFormat, rel, Section, SEV, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
 import { Button } from "@/components/ui/button"
-import { pulse } from "@/lib/data"
+import { RemoveServiceDialog, ServiceDialog } from "@/components/pulse/service-form"
+import { pulse, runAdmin } from "@/lib/data"
+import { P } from "@/lib/permissions"
+import { useSession } from "@/lib/session"
 import { errorMessage } from "@/lib/api-error"
 import { firstName, nameOf } from "@/lib/mock/seed"
 import { cn } from "@/lib/utils"
+import { PersonName } from "@/components/person-avatar"
 
 export default function ServicePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
   const qc = useQueryClient()
   const q = useQuery({ queryKey: ["service", id], queryFn: () => pulse.service(id) })
+  const { can } = useSession()
   const [done, setDone] = useState<number[]>([])
+  const [editing, setEditing] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["service", id] }); void qc.invalidateQueries({ queryKey: ["services"] }); void qc.invalidateQueries({ queryKey: ["overview"] }); void qc.invalidateQueries({ queryKey: ["alerts"] }); void qc.invalidateQueries({ queryKey: ["tasks"] }) }
   const check = useMutation({ mutationFn: () => pulse.checkNow(id), onSuccess: (s) => { toast[s.state === "up" ? "success" : "info"](s.state === "up" ? `${s.name} is up` : `${s.name} is still ${STATE[s.state].label.toLowerCase()}`); refresh() }, onError: (e) => toast.error(errorMessage(e)) })
   const restarted = useMutation({
@@ -30,7 +37,7 @@ export default function ServicePage({ params }: { params: Promise<{ id: string }
   if (!q.data) return <DetailState error={q.error} />
   const { service: s, runbook, alerts, deploys, maintenance } = q.data
   const openAlert = alerts.find((a) => a.status !== "closed" && a.rule === "Down")
-  const avg = s.days.reduce((a, b) => a + b, 0) / s.days.length
+  const avg = s.uptime?.d30 ?? avgUptime(s.days)
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
@@ -39,7 +46,9 @@ export default function ServicePage({ params }: { params: Promise<{ id: string }
         <h1 className="mr-auto text-xl font-semibold">{s.name}</h1>
         <ToneBadge tone={STATE[s.state].tone}>{STATE[s.state].label} {rel(s.since)}</ToneBadge>
         <Button size="sm" variant="outline" disabled={check.isPending} onClick={() => check.mutate()}><RefreshCw className={cn(check.isPending && "animate-spin")} /> Check now</Button>
-        {s.url !== "internal" && <Button asChild size="sm" variant="ghost"><a href={s.url} target="_blank" rel="noreferrer"><ExternalLink /> Open</a></Button>}
+        {s.url && s.url !== "internal" && !s.internal && <Button asChild size="sm" variant="ghost"><a href={s.url} target="_blank" rel="noreferrer"><ExternalLink /> Open</a></Button>}
+        {runAdmin && can(P.HEALTH_MANAGE) && <Button size="sm" variant="outline" onClick={() => setEditing(true)}><Pencil /> Edit</Button>}
+        {runAdmin && can(P.HEALTH_MANAGE) && (can(P.ALERTS) || can(P.FINDINGS_ALL)) && <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" onClick={() => setRemoving(true)}><Trash2 /> Remove</Button>}
       </div>
       {s.state === "down" && (
         <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-red-500/30 bg-red-500/5 p-4 text-sm">
@@ -50,13 +59,18 @@ export default function ServicePage({ params }: { params: Promise<{ id: string }
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <Section title="Last hour" description={`Response time each minute; red = failed check. Target ${s.p95TargetMs.toLocaleString()} ms.`}>
-            <div className="p-5"><Spark values={s.latency} height={80} tone={s.state === "degraded" ? "#f59e0b" : undefined} label={minuteLabel(s.latency.length)} format={msFormat} name={`${s.name} response time, last hour`} /><div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>60 min ago</span><span>now</span></div></div>
+            <div className="p-5">{s.state === "unknown" ? <p className="flex h-20 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">Not checked yet. The first result appears within a minute.</p> : <Spark values={s.latency} height={80} tone={s.state === "degraded" ? "#f59e0b" : undefined} label={minuteLabel(s.latency.length)} format={msFormat} name={`${s.name} response time, last hour`} />}<div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>60 min ago</span><span>now</span></div></div>
           </Section>
-          <Section title="Last 30 days" description={`${avg.toFixed(2)}% uptime · target ${s.uptimeTarget}%`}>
+          <Section title="Last 30 days" description={`${avg === null ? "No checks yet" : `${avg.toFixed(2)}% uptime`} · target ${s.uptimeTarget}%`}>
             <div className="p-5"><UptimeBars days={s.days} target={s.uptimeTarget} /><div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>30 days ago</span><span>today</span></div></div>
           </Section>
+          {s.slo && (
+            <Section title="Error budget, 30 days" description={`A ${s.slo.target}% target allows about ${Math.round(s.slo.budgetMinutes)} minutes of failed checks a month`}>
+              <div className="grid grid-cols-3 gap-4 p-5 text-sm"><div><p className="text-2xl font-semibold tabular-nums">{s.slo.usedMinutes}</p><p className="text-xs text-muted-foreground">minutes used</p></div><div><p className="text-2xl font-semibold tabular-nums">{s.slo.remainingPct ?? "—"}{s.slo.remainingPct !== null && "%"}</p><p className="text-xs text-muted-foreground">budget left</p></div><div><p className="text-2xl font-semibold tabular-nums">{s.slo.burn24h ?? "—"}{s.slo.burn24h !== null && "%"}</p><p className="text-xs text-muted-foreground">burned in the last day</p></div></div>
+            </Section>
+          )}
           <Section title="Checks">
-            <ul className="divide-y text-sm">{s.checks.map((c, i) => <li key={i} className="flex items-center gap-3 px-5 py-2.5">{c.ok ? <CheckCircle2 className="size-4 text-emerald-500" /> : <XCircle className="size-4 text-red-500" />}<span className="w-14 text-xs font-medium uppercase text-muted-foreground">{c.kind}</span><span className="w-48 truncate font-mono text-xs">{c.target}</span><span className="min-w-0 flex-1 text-muted-foreground">{c.detail}</span></li>)}</ul>
+            <ul className="divide-y text-sm">{s.checks.map((c, i) => <li key={i} className="flex items-center gap-3 px-5 py-2.5">{c.ok === null ? <span className="size-4 rounded-full bg-muted" /> : c.ok ? <CheckCircle2 className="size-4 text-emerald-500" /> : <XCircle className="size-4 text-red-500" />}<span className="w-14 text-xs font-medium uppercase text-muted-foreground">{c.kind}</span><span className="w-48 truncate font-mono text-xs">{c.target}</span><span className="min-w-0 flex-1 text-muted-foreground">{c.detail}</span></li>)}</ul>
           </Section>
           {alerts.length > 0 && (
             <Section title="Alerts for this service">
@@ -77,7 +91,7 @@ export default function ServicePage({ params }: { params: Promise<{ id: string }
           </Section>
           <Section title="About">
             <dl className="space-y-2 p-5 text-sm">
-              <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Owner</dt><dd>{nameOf(s.owner)}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Owner</dt><dd><PersonName id={s.owner} name={nameOf(s.owner)} /></dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Importance</dt><dd>{s.criticality === "crown" ? "Crown jewel" : s.criticality === "high" ? "High" : "Medium"}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted-foreground">Address</dt><dd className="truncate font-mono text-xs">{s.url}</dd></div>
             </dl>
@@ -92,6 +106,8 @@ export default function ServicePage({ params }: { params: Promise<{ id: string }
           )}
         </aside>
       </div>
+      {editing && runAdmin && <ServiceDialog admin={runAdmin} service={s} onClose={() => setEditing(false)} />}
+      {removing && runAdmin && <RemoveServiceDialog admin={runAdmin} service={s} onClose={() => setRemoving(false)} />}
     </div>
   )
 }

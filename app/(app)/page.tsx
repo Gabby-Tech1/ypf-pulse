@@ -11,6 +11,7 @@ import { pulse } from "@/lib/data"
 import { firstName, nameOf } from "@/lib/mock/seed"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
+import { PersonName } from "@/components/person-avatar"
 
 const greet = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening" }
 
@@ -65,8 +66,8 @@ export default function Overview() {
         </Section>
         <Section title={<span className="flex items-center gap-2"><PhoneCall className="size-4" /> On call this week</span>}>
           <div className="space-y-3 p-5 text-sm">
-            <div><p className="text-xs text-muted-foreground">Primary</p><p className="text-base font-semibold">{nameOf(d.oncall.primary)}</p></div>
-            <div><p className="text-xs text-muted-foreground">Backup</p><p className="font-medium">{nameOf(d.oncall.backup)}</p></div>
+            <div><p className="text-xs text-muted-foreground">Primary</p><PersonName id={d.oncall.primary} name={nameOf(d.oncall.primary)} size="sm" className="text-base font-semibold" /></div>
+            <div><p className="text-xs text-muted-foreground">Backup</p><PersonName id={d.oncall.backup} name={nameOf(d.oncall.backup)} className="font-medium" /></div>
             <p className="text-xs text-muted-foreground">Critical alerts go by SMS and email. No acknowledgement in 15 minutes → the backup, then the lead.</p>
             <Button asChild size="sm" variant="outline" className="w-full"><Link href="/oncall">Rota and runbooks</Link></Button>
           </div>

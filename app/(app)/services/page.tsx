@@ -5,17 +5,18 @@ import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CalendarClock, Trash2, Wrench } from "lucide-react"
+import { CalendarClock, Plus, Server, Trash2, Wrench } from "lucide-react"
 import { toast } from "sonner"
-import { ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
+import { EmptyState, ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
+import { ServiceDialog } from "@/components/pulse/service-form"
 import { Field } from "@/components/kit/detail"
-import { minuteLabel, msFormat, rel, Section, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
+import { avgUptime, minuteLabel, msFormat, rel, Section, Spark, StateDot, STATE, UptimeBars, when } from "@/components/pulse/bits"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
-import { pulse } from "@/lib/data"
+import { pulse, runAdmin } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
 import { firstName } from "@/lib/mock/seed"
 import { P } from "@/lib/permissions"
@@ -30,17 +31,18 @@ function StatusBoard() {
   const { can } = useSession()
   const q = useQuery({ queryKey: ["services"], queryFn: () => pulse.services(), refetchInterval: 30_000 })
   const [planning, setPlanning] = useState(false)
+  const [registering, setRegistering] = useState(false)
   useEffect(() => { if (sp.get("maintenance")) setPlanning(true) }, [sp])
   const remove = useMutation({ mutationFn: (id: string) => pulse.removeMaintenance(id), onSuccess: () => { toast.success("Maintenance cancelled"); void qc.invalidateQueries({ queryKey: ["services"] }) } })
   if (q.error) return <ErrorState error={q.error} />
   if (!q.data) return <LoadingRows rows={8} />
   const { services, maintenance } = q.data
-  const order = { down: 0, degraded: 1, maintenance: 2, up: 3 }
+  const order = { down: 0, degraded: 1, unknown: 2, maintenance: 3, up: 4 }
   const sorted = [...services].sort((a, b) => order[a.state] - order[b.state])
-  const avg30 = (s: (typeof services)[number]) => s.days.reduce((a, b) => a + b, 0) / s.days.length
+  const avg30 = (s: (typeof services)[number]) => s.uptime?.d30 ?? avgUptime(s.days)
   return (
     <>
-      <PageHeader title="Status board" description="Every YPF app and service, checked every minute. Down means two failed checks in a row; slow means above its speed target for 5 minutes." actions={can(P.HEALTH_MANAGE) && <Button onClick={() => setPlanning(true)}><Wrench /> Plan maintenance</Button>} />
+      <PageHeader title="Status board" description="Every YPF app and service, checked every minute. Down means two failed checks in a row; slow means above its speed target for 5 minutes." actions={can(P.HEALTH_MANAGE) && <div className="flex flex-wrap gap-2">{runAdmin && <Button variant="outline" onClick={() => setRegistering(true)}><Plus /> Register a service</Button>}<Button onClick={() => setPlanning(true)}><Wrench /> Plan maintenance</Button></div>} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {(["up", "degraded", "down", "maintenance"] as const).map((st) => <div key={st} className="surface flex items-center gap-3 p-4"><StateDot state={st} pulse={false} className="size-3" /><div><p className="text-2xl font-semibold tabular-nums">{services.filter((s) => s.state === st).length}</p><p className="text-xs text-muted-foreground">{STATE[st].label}</p></div></div>)}
       </div>
@@ -49,6 +51,7 @@ function StatusBoard() {
           <ul className="divide-y text-sm">{maintenance.map((m) => <li key={m.id} className="flex flex-wrap items-center gap-3 px-5 py-3"><span className="font-medium">{services.find((s) => s.id === m.serviceId)?.name}</span><span className="text-muted-foreground">{when(m.startsAt)} – {new Date(m.endsAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">“{m.message}”</span><span className="text-xs text-muted-foreground">by {firstName(m.by)}</span>{can(P.HEALTH_MANAGE) && <Button size="icon" variant="ghost" className="size-8" aria-label="Cancel maintenance" onClick={() => remove.mutate(m.id)}><Trash2 /></Button>}</li>)}</ul>
         </Section>
       )}
+      {services.length === 0 ? <EmptyState icon={Server} title="No services registered yet" description="Register the apps and APIs YPF runs, and Pulse will check each one every minute." action={can(P.HEALTH_MANAGE) && runAdmin ? <Button onClick={() => setRegistering(true)}><Plus /> Register a service</Button> : undefined} /> : (
       <div className="surface overflow-x-auto">
         <table className="w-full min-w-[820px] text-sm">
           <thead><tr className="border-b text-left text-xs text-muted-foreground"><th className="px-5 py-2.5 font-medium">Service</th><th className="font-medium">State</th><th className="w-40 font-medium">Last hour</th><th className="font-medium">Now</th><th className="w-48 font-medium">30 days</th><th className="pr-5 text-right font-medium">Uptime</th></tr></thead>
@@ -56,14 +59,15 @@ function StatusBoard() {
             <tr key={s.id} className={cn("hover:bg-muted/40", s.state === "down" && "bg-red-500/5")}>
               <td className="px-5 py-3"><Link href={`/services/${s.id}`} className="flex items-center gap-2.5"><StateDot state={s.state} /><span><span className="block font-medium hover:underline">{s.name}</span><span className="text-xs text-muted-foreground">{s.app} · {s.kind}</span></span></Link></td>
               <td><ToneBadge tone={STATE[s.state].tone}>{STATE[s.state].label}</ToneBadge><span className="block pt-0.5 text-[11px] text-muted-foreground">{rel(s.since)}</span></td>
-              <td className="pr-4"><Spark values={s.latency} tone={s.state === "degraded" ? "#f59e0b" : undefined} label={minuteLabel(s.latency.length)} format={msFormat} name={`${s.name} response time, last hour`} /></td>
+              <td className="pr-4">{s.state === "unknown" ? <span className="text-xs text-muted-foreground">Not checked yet</span> : <Spark values={s.latency} tone={s.state === "degraded" ? "#f59e0b" : undefined} label={minuteLabel(s.latency.length)} format={msFormat} name={`${s.name} response time, last hour`} />}</td>
               <td className="tabular-nums">{s.state === "down" ? <span className="font-medium text-red-600">no answer</span> : <span className={cn(s.latencyMs > s.p95TargetMs && "font-medium text-amber-700 dark:text-amber-300")}>{s.latencyMs.toLocaleString()} ms</span>}<span className="block text-[11px] text-muted-foreground">target {s.p95TargetMs.toLocaleString()} ms</span></td>
               <td className="pr-4"><UptimeBars days={s.days} target={s.uptimeTarget} /></td>
-              <td className="pr-5 text-right tabular-nums">{avg30(s).toFixed(2)}%<span className="block text-[11px] text-muted-foreground">target {s.uptimeTarget}%</span></td>
+              <td className="pr-5 text-right tabular-nums">{avg30(s) === null ? "—" : `${avg30(s)!.toFixed(2)}%`}<span className="block text-[11px] text-muted-foreground">target {s.uptimeTarget}%</span></td>
             </tr>
           ))}</tbody>
         </table>
-      </div>
+      </div>)}
+      {registering && runAdmin && <ServiceDialog admin={runAdmin} onClose={() => setRegistering(false)} />}
       <PlanMaintenance open={planning} onOpenChange={setPlanning} services={services} />
     </>
   )

@@ -18,10 +18,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { pulse } from "@/lib/data"
 import { errorMessage, isStepUpError } from "@/lib/api-error"
-import { DEMO_USERS, nameOf } from "@/lib/mock/seed"
-import { isTechnical, P } from "@/lib/permissions"
+import { nameOf } from "@/lib/mock/seed"
+import { P } from "@/lib/permissions"
+import { AiHelp, IS_API, OwnerSelect } from "@/components/pulse/exposure-extras"
+import { exposureExtra } from "@/lib/api/pulse/exposure"
+import { ApiError } from "@/lib/api-error"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
+import { PersonName } from "@/components/person-avatar"
 
 export default function FindingPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params)
@@ -31,12 +35,15 @@ export default function FindingPage({ params }: { params: Promise<{ id: string }
   const q = useQuery({ queryKey: ["finding", id], queryFn: () => pulse.finding(id) })
   const [note, setNote] = useState("")
   const [rotated, setRotated] = useState(false)
+  const [issueLink, setIssueLink] = useState<string | null>(null)
+  const [pr, setPr] = useState("")
   const [exception, setException] = useState<"risk" | "fp" | null>(null)
   const refresh = () => { for (const k of ["finding", "findings", "overview", "tasks"]) void qc.invalidateQueries({ queryKey: [k] }) }
   const fail = (e: unknown) => { if (!isStepUpError(e)) toast.error(errorMessage(e)) }
   const update = useMutation({ mutationFn: (p: Parameters<typeof pulse.updateFinding>[1]) => pulse.updateFinding(id, p), onSuccess: () => { setNote(""); refresh() }, onError: fail })
-  const verify = useMutation({ mutationFn: () => pulse.verifyScan(id), onSuccess: (r) => { toast[r.closed ? "success" : "info"](r.closed ? "Verify scan clean. Closed." : "The scan still finds it. It stays open."); refresh() }, onError: fail })
-  const issue = useMutation({ mutationFn: () => pulse.createIssue(id), onSuccess: (n) => { toast.success(`GitHub issue #${n} created`); refresh() }, onError: fail })
+  const verify = useMutation({ mutationFn: () => pulse.verifyScan(id), onSuccess: (r) => { toast[r.closed ? "success" : "info"]((r as { message?: string }).message ?? (r.closed ? "Verify scan clean. Closed." : "The scan still finds it. It stays open.")); refresh() }, onError: fail })
+  const issue = useMutation({ mutationFn: () => pulse.createIssue(id), onSuccess: (n) => { toast.success(`GitHub issue #${n} created`); refresh() }, onError: (e) => { if (e instanceof ApiError && e.code === "GITHUB_NOT_CONNECTED") { setIssueLink(""); toast.info(e.message) } else fail(e) } })
+  const link = useMutation({ mutationFn: (url: string) => exposureExtra.linkIssue(id, url), onSuccess: (r) => { toast.success(`Issue #${r.number} linked`); setIssueLink(null); refresh() }, onError: fail })
   if (!q.data) return <DetailState error={q.error} />
   const f = q.data
   const open = ["open", "in_progress", "fixed_pending_verify"].includes(f.status)
@@ -58,10 +65,10 @@ export default function FindingPage({ params }: { params: Promise<{ id: string }
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <section className="surface space-y-4 p-5">
-            <div className="flex items-center gap-2"><GtaiMark className="size-6" animated={false} /><p className="text-sm font-semibold">What this means for YPF</p></div>
+            <div className="flex items-center gap-2"><GtaiMark className="size-6" animated={false} /><p className="text-sm font-semibold">{IS_API ? "What it means" : "What this means for YPF"}</p></div>
             <p className="text-[15px] leading-relaxed">{f.impact}</p>
             <div className="space-y-1.5"><p className="flex items-center gap-2 text-sm font-semibold"><Wrench className="size-4" /> How to fix it</p><div className="space-y-1 rounded-xl bg-muted/50 p-3 text-sm whitespace-pre-line">{f.fix}</div></div>
-            <p className="text-[11px] text-muted-foreground">Explanation drafted by GTAI from the scanner&apos;s report and YPF&apos;s setup. Check it before relying on it.</p>
+            <p className="text-[11px] text-muted-foreground">{IS_API ? "From the scanner or the person who reported it. Use AI help below for a plain-language explanation." : "Explanation drafted by GTAI from the scanner's report and YPF's setup. Check it before relying on it."}</p>
           </section>
           {open && canEdit && (
             <Section title="Work on it">
@@ -77,17 +84,20 @@ export default function FindingPage({ params }: { params: Promise<{ id: string }
                   {!f.issue && <Button variant="ghost" disabled={issue.isPending} onClick={() => issue.mutate()}><Github /> Create GitHub issue</Button>}
                   {note.trim() && <Button variant="ghost" onClick={() => update.mutate({ note })}>Add note only</Button>}
                 </div>
+                {issueLink !== null && <div className="flex gap-2"><Input value={issueLink} onChange={(e) => setIssueLink(e.target.value)} placeholder="Paste the GitHub issue link you created" aria-label="GitHub issue link" /><Button disabled={link.isPending || !issueLink.trim()} onClick={() => link.mutate(issueLink.trim())}>Link it</Button></div>}
+                {IS_API && !f.prUrl && <div className="flex gap-2"><Input value={pr} onChange={(e) => setPr(e.target.value)} placeholder="Pull request link (optional)" aria-label="Pull request link" /><Button variant="outline" disabled={update.isPending || !pr.trim()} onClick={() => update.mutate({ prUrl: pr.trim() } as never, { onSuccess: () => setPr("") })}>Link PR</Button></div>}
               </div>
             </Section>
           )}
+          {IS_API && <AiHelp id={id} />}
           <Section title="History">
-            <ol className="space-y-2.5 p-5">{[...f.events].reverse().map((e, i) => <li key={i} className="flex gap-3 text-sm"><span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary/60" /><span><span className="font-medium">{nameOf(e.by)}</span> · {e.text}<span className="block text-[11px] text-muted-foreground">{when(e.at)}</span></span></li>)}</ol>
+            <ol className="space-y-2.5 p-5">{[...f.events].reverse().map((e, i) => <li key={i} className="flex gap-3 text-sm"><span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary/60" /><span><PersonName id={e.by} name={nameOf(e.by)} className="font-medium" /> · {e.text}<span className="block text-[11px] text-muted-foreground">{when(e.at)}</span></span></li>)}</ol>
           </Section>
         </div>
         <aside className="space-y-4">
           <Section title="Details">
             <dl className="space-y-2.5 p-5 text-sm">
-              <Row k="Owner">{can(P.FALSE_POSITIVE) && open ? <Select value={f.owner} onValueChange={(v) => update.mutate({ owner: v })}><SelectTrigger size="sm" className="h-8 w-44"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select> : nameOf(f.owner)}</Row>
+              <Row k="Owner">{can(P.FALSE_POSITIVE) && open ? <OwnerSelect small value={f.owner} onChange={(v) => update.mutate({ owner: v })} /> : nameOf(f.owner)}</Row>
               <Row k="Deadline">{new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}{open && <span className={cn("block text-xs", n < 0 ? "text-red-600" : "text-muted-foreground")}>{n < 0 ? `${-n} days late` : `in ${n} days`}</span>}</Row>
               <Row k="Why this severity"><span className="text-xs">{f.severityReason}</span></Row>
               <Row k="Asset">{f.asset?.name}</Row>
@@ -97,7 +107,8 @@ export default function FindingPage({ params }: { params: Promise<{ id: string }
               <Row k="Found by">{f.sources.join(", ")}</Row>
               <Row k="First seen">{rel(f.firstSeen)}</Row>
               <Row k="Last seen">{rel(f.lastSeen)}</Row>
-              {f.issue && <Row k="GitHub">issue #{f.issue}</Row>}
+              {f.issue && <Row k="GitHub">{f.issueUrl ? <a className="underline" href={f.issueUrl} target="_blank" rel="noreferrer">issue #{f.issue}</a> : `issue #${f.issue}`}</Row>}
+              {f.prUrl && <Row k="Pull request"><a className="underline" href={f.prUrl} target="_blank" rel="noreferrer">open</a></Row>}
             </dl>
           </Section>
           {open && (can(P.RISK_ACCEPT) || can(P.FALSE_POSITIVE)) && (

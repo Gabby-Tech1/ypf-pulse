@@ -6,16 +6,22 @@
 import { mockAuth } from "./mock/core"
 import { mockPulse, onMockChange, resetMockData } from "./mock/pulse"
 import { createApiAuth } from "./platform/api-auth"
+import { createApiPulse } from "./api/pulse-api"
+import { runAdminApi } from "./api/pulse/runAdmin"
 import type { Role } from "./types"
 
-export const DATA_SOURCE = process.env.NEXT_PUBLIC_DATA_SOURCE ?? "mock"
+// A production build uses the real backend unless told otherwise, so a missing setting never serves demo data.
+export const DATA_SOURCE = process.env.NEXT_PUBLIC_DATA_SOURCE ?? (process.env.NODE_ENV === "production" ? "api" : "mock")
 /**
  * Sign-in: the real backend when NEXT_PUBLIC_DATA_SOURCE=api (shared login
  * across YPF apps, two-step sign-in), the demo otherwise. The rest of the
  * app's data still comes from the demo until it is wired to the backend.
  */
-const apiAuth = createApiAuth<Role>("pulse", "Pulse")
+const apiAuth = createApiAuth<Role>("pulse", "Pulse", "pin")
 export const auth: typeof mockAuth & Partial<Pick<typeof apiAuth, "enrollMfa" | "confirmMfa">> =
   DATA_SOURCE === "api" ? (apiAuth as unknown as typeof mockAuth & typeof apiAuth) : mockAuth
-export const pulse = mockPulse
+/** Pulse data: the real backend in API mode (area by area; the rest says it isn't connected yet), the demo otherwise. */
+export const pulse = DATA_SOURCE === "api" ? createApiPulse(mockPulse) : mockPulse
+/** Screens with no demo equivalent (registering services, check-in jobs, CI deploy hooks): API mode only, null in the demo. */
+export const runAdmin = DATA_SOURCE === "api" ? runAdminApi : null
 export { onMockChange, resetMockData }

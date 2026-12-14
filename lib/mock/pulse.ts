@@ -10,6 +10,7 @@ import type { Action, BoardSummary, Finding, PulseTask, Rule, RuleMode, Service 
 import { isTechnical, P, permissionsFor } from "../permissions"
 import { audit, auditLog, has, latency, markRead, myNotifications, notify, notifyRole, requireAal2, requireRole, requireStepUp, resetCore, rolesOf, type MockSession } from "./core"
 import { ACTION_LABEL } from "../pulse/labels"
+import { resetRespondMock, respondMock } from "./pulse-respond"
 import { makePulseSeed, SEED_VERSION, type PulseSeed } from "./pulse-seed"
 import { DEMO_USERS, STAFF_DIRECTORY, firstName, nameOf } from "./seed"
 
@@ -36,7 +37,7 @@ function upgrade(d: PulseSeed): PulseSeed {
   return d
 }
 function save() { try { window.localStorage.setItem(KEY, JSON.stringify(db)) } catch { /* private mode */ } listeners.forEach((f) => f()) }
-export function resetMockData() { db = makePulseSeed(); resetCore(); save() }
+export function resetMockData() { db = makePulseSeed(); resetCore(); resetRespondMock(); save() }
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T
 const nowIso = () => new Date().toISOString()
 const MIN = 60_000
@@ -49,7 +50,7 @@ const canTriage = (s: MockSession) => has(s, "pulse.lead", "pulse.analyst", "pul
 
 // ── Derived numbers ─────────────────────────────────────────────────────────
 export function forecast(p: PulseSeed["providers"][number]) {
-  const avg = p.dailyUse.reduce((a, b) => a + b, 0) / Math.max(1, p.dailyUse.length)
+  const avg = p.dailyUse.reduce<number>((a, b) => a + (b ?? 0), 0) / Math.max(1, p.dailyUse.length)
   if (p.mode === "balance") {
     const daysLeft = avg > 0 ? p.balance / avg : Infinity
     const level = p.kind === "paystack" ? (String(p.extra["Next payroll"] ?? "").match(/GHS ([\d,]+)/) && p.balance < Number(String(p.extra["Next payroll"]).match(/GHS ([\d,]+)/)![1].replace(/,/g, "")) ? "warn" : "ok") : daysLeft <= p.criticalDays ? "critical" : daysLeft <= p.warnDays ? "warn" : "ok"
@@ -113,6 +114,7 @@ function sweepReminders(d: PulseSeed) {
 
 // ── Public API ──────────────────────────────────────────────────────────────
 export const mockPulse = {
+  ...respondMock,
   async overview() {
     await latency()
     const s = requireAal2()
@@ -161,7 +163,7 @@ export const mockPulse = {
     save()
     return clone(sv)
   },
-  async postStatus(input: { title: string; state: "investigating" | "identified" | "monitoring" | "resolved"; services: string[]; body: string }, postId?: string) {
+  async postStatus(input: { title: string; state: "investigating" | "identified" | "monitoring" | "resolved"; services: string[]; body: string; public?: boolean }, postId?: string) {
     await latency()
     const s = requireAal2()
     if (!canTriage(s)) throw new ApiError("Responders, analysts and the lead post status updates", 403)
@@ -221,7 +223,8 @@ export const mockPulse = {
     await audit(s.constituentId, "pulse.topup_requested", p.name, `${ref} GHS ${amount}`)
     return ref
   },
-  async saveThresholds(id: string, warnDays: number, criticalDays: number) {
+  async saveThresholds(id: string, warnDays: number, criticalDays: number, limits?: { quota?: number | null; floor?: number | null }) {
+    void limits
     await latency()
     const s = requireAal2()
     if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer")) throw new ApiError("Not allowed", 403)
@@ -295,7 +298,7 @@ export const mockPulse = {
   },
 
   // ── Releases ──
-  async releases() { await latency(); tech(requireAal2()); const d = load(); return clone({ deploys: d.deploys, errors: d.errors, slow: d.slow }) },
+  async releases() { await latency(); tech(requireAal2()); const d = load(); return clone({ deploys: d.deploys, errors: d.errors, slow: d.slow, timeline: [] as import("../pulse/types").TimelineItem[] }) },
 
   // ── Assets ──
   async assets() { await latency(); tech(requireAal2()); return clone(load().assets) },
@@ -311,7 +314,7 @@ export const mockPulse = {
     await audit(s.constituentId, "pulse.asset_added", input.name.trim(), input.type)
   },
   /** Demo: the DNS record or file is "found" so scanning can start. */
-  async verifyAsset(id: string) {
+  async verifyAsset(id: string, _method?: "dns_txt" | "well_known" | "manual", _reason?: string) {
     await new Promise((r) => setTimeout(r, 900))
     const s = requireAal2()
     if (!has(s, "pulse.lead", "pulse.analyst")) throw new ApiError("Not allowed", 403)
@@ -654,6 +657,8 @@ export const mockPulse = {
   },
 
   // ── On-call, runbooks, access ──
+  /** People who hold a Pulse role (pickers). */
+  async runTeam() { await latency(); tech(requireAal2()); return DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => ({ id: u.constituentId, name: u.fullName, email: u.email, roles: u.roles as string[] })) },
   async oncall() { await latency(); tech(requireAal2()); const d = load(); return clone({ weeks: d.oncall, runbooks: d.runbooks }) },
   async setWeek(weekStart: string, primary: string, backup: string) {
     await latency()
@@ -666,7 +671,8 @@ export const mockPulse = {
     save()
     notify(primary, { title: "You're on call", body: `Week of ${new Date(weekStart).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, href: "/oncall", tone: "info" })
   },
-  async saveRunbook(slug: string, title: string, steps: string[]) {
+  async saveRunbook(slug: string, title: string, steps: string[], services?: string[]) {
+    void services
     await latency()
     const s = requireAal2()
     if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer")) throw new ApiError("Not allowed", 403)
@@ -737,7 +743,7 @@ export const mockPulse = {
     const draft = d.summaries.find((x) => x.month === month) ?? draftSummary(d, month)
     return clone({ list, current: boardView && !draft.publishedAt ? null : draft })
   },
-  async publishSummary(text: string) {
+  async publishSummary(text: string, _month?: string) {
     await latency()
     const s = requireAal2()
     requireRole(s, "pulse.lead")
@@ -766,21 +772,24 @@ export const mockPulse = {
     for (const f of d.findings.filter((x) => x.owner === s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) - Date.now() < 3 * 86_400_000)) out.push({ id: f.id, kind: "FINDING", title: `${f.ref}: ${f.title}`, detail: Date.parse(f.dueAt) < Date.now() ? "Overdue" : `Due ${new Date(f.dueAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`, href: `/findings/${f.id}`, at: f.dueAt, tone: "warn" })
     if (has(s, "pulse.lead")) for (const f of d.findings.filter((x) => x.owner !== s.constituentId && ["open", "in_progress"].includes(x.status) && Date.parse(x.dueAt) < Date.now())) out.push({ id: `od-${f.id}`, kind: "FINDING", title: `Overdue: ${f.ref} (${firstName(f.owner)})`, detail: `${f.title} · ${Math.ceil((Date.now() - Date.parse(f.dueAt)) / 86_400_000)} days late`, href: `/findings/${f.id}`, at: f.dueAt, tone: "bad" })
     if (has(s, "pulse.lead", "pulse.analyst")) for (const l of d.leavers.filter((x) => !x.closedAt)) out.push({ id: l.id, kind: "LEAVER", title: `Leaver: ${l.person}`, detail: `${l.items.filter((i) => !i.done).length} access items to close`, href: "/access", at: l.lastDay, tone: "info" })
+    for (const t of await respondMock.incidentTasksForMe()) out.push({ ...t, tone: t.kind === "INCIDENT" ? "bad" : "info" })
     return out
   },
   async notifications() { return myNotifications() },
   async markNotificationsRead(ids?: string[]) { await markRead(ids); save() },
   async auditLog() { await latency(); const s = requireAal2(); if (!permsOf(s).has(P.AUDIT)) throw new ApiError("Not allowed", 403); return auditLog() },
-  async search() {
+  async search(q = "") {
     await latency()
     const s = requireAal2()
     if (!has(s, "pulse.lead", "pulse.analyst", "pulse.engineer", "pulse.responder")) return []
     const d = load()
-    return clone([
+    const t = q.trim().toLowerCase()
+    const hit = (x: { title: string; ref: string }) => !t || `${x.ref} ${x.title}`.toLowerCase().includes(t)
+    return clone([...(await respondMock.searchRespond(q)),
       ...d.services.map((x) => ({ id: x.id, kind: "service" as const, title: x.name, ref: x.state, href: `/services/${x.id}` })),
       ...d.findings.map((x) => ({ id: x.id, kind: "finding" as const, title: `${x.ref} ${x.title}`, ref: x.severity, href: `/findings/${x.id}` })),
       ...d.alerts.map((x) => ({ id: x.id, kind: "alert" as const, title: x.title, ref: x.status, href: `/alerts/${x.id}` })),
-    ])
+    ].filter((x) => hit({ title: x.title, ref: x.ref ?? "" })))
   },
   async askGtai(question: string): Promise<{ text: string; rows?: [string, string][]; links?: { label: string; href: string }[]; followUps?: string[] }> {
     await latency()
@@ -842,7 +851,7 @@ function sameNet(cidr: string, ip: string) {
 function draftSummary(d: PulseSeed, month: string): BoardSummary {
   const open = d.findings.filter((f) => ["open", "in_progress", "fixed_pending_verify"].includes(f.status))
   const closedOnTime = d.findings.filter((f) => f.status === "closed")
-  const uptime = (d.services.reduce((n, s) => n + s.days.reduce((a, b) => a + b, 0) / s.days.length, 0) / d.services.length).toFixed(2)
+  const uptime = (d.services.reduce((n, s) => n + s.days.reduce<number>((a, b) => a + (b ?? 100), 0) / s.days.length, 0) / d.services.length).toFixed(2)
   const blocked = d.alerts.filter((a) => a.kind === "security").reduce((n, a) => n + a.count, 0) + 1240
   const level = riskLevel(d) as "Low" | "Guarded" | "Elevated" | "High"
   const metrics = { uptime: `${uptime}%`, outages: d.alerts.filter((a) => a.rule === "Down").length, criticalOpen: open.filter((f) => f.severity === "critical").length, highOpen: open.filter((f) => f.severity === "high").length, onTime: `${closedOnTime.length ? 100 : 0}%`, blocked, incidents: 0, devices: `${Math.round((d.devices.filter((x) => x.check?.passed && Date.parse(x.check.expiresAt) > Date.now() && !x.lostAt).length / d.devices.filter((x) => !x.lostAt).length) * 100)}%` }

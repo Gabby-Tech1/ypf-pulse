@@ -12,6 +12,7 @@ import { rel, StateDot, STATE } from "@/components/pulse/bits"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
@@ -48,7 +49,7 @@ function StatusPage() {
         </div>
         {live.map((p) => <PostCard key={p.id} p={p} services={services} onUpdate={can(P.STATUS_POST) ? () => setCompose({ post: p }) : undefined} />)}
         <ul className="divide-y rounded-xl border bg-card">{visible.map((s) => <li key={s.id} className="flex items-center gap-3 px-4 py-3 text-sm"><StateDot state={s.state} /><span className="flex-1 font-medium">{s.name === "YPF API" ? "Sign-in and data (all apps)" : s.name}</span><span className={cn("text-sm", s.state === "up" ? "text-emerald-600" : s.state === "down" ? "text-red-600" : "text-amber-600")}>{s.state === "up" ? "Working" : s.state === "down" ? "Unavailable" : s.state === "degraded" ? "Slow" : "Maintenance"}</span></li>)}</ul>
-        <div className="space-y-2"><p className="text-sm font-semibold">Recent</p>{posts.filter((p) => p.state === "resolved").map((p) => <PostCard key={p.id} p={p} services={services} />)}</div>
+        <div className="space-y-2"><p className="text-sm font-semibold">Recent</p>{posts.some((p) => p.state === "resolved") ? posts.filter((p) => p.state === "resolved").map((p) => <PostCard key={p.id} p={p} services={services} />) : <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">Nothing has been posted and closed yet. Resolved updates will stay here for staff to read.</p>}</div>
       </div>
       {compose && <Compose initial={compose} services={visible} onClose={() => setCompose(null)} />}
     </>
@@ -76,8 +77,9 @@ function Compose({ initial, services, onClose }: { initial: { post?: StatusPost;
   const [state, setState] = useState<StatusPost["state"]>(post ? "monitoring" : "investigating")
   const [picked, setPicked] = useState<string[]>(initial.service ? [initial.service] : [])
   const [body, setBody] = useState("")
+  const [isPublic, setIsPublic] = useState(false)
   const name = services.find((s) => s.id === picked[0])?.name
-  const go = useMutation({ mutationFn: () => pulse.postStatus({ title: title || `${name ?? "A YPF system"} is having problems`, state, services: picked, body }, post?.id), onSuccess: () => { toast.success("Status page updated"); void qc.invalidateQueries({ queryKey: ["services"] }); void qc.invalidateQueries({ queryKey: ["overview"] }); onClose() }, onError: (e) => toast.error(errorMessage(e)) })
+  const go = useMutation({ mutationFn: () => pulse.postStatus({ title: title || `${name ?? "A YPF system"} is having problems`, state, services: picked, body, public: isPublic }, post?.id), onSuccess: () => { toast.success("Status page updated"); void qc.invalidateQueries({ queryKey: ["services"] }); void qc.invalidateQueries({ queryKey: ["overview"] }); onClose() }, onError: (e) => toast.error(errorMessage(e)) })
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-lg">
@@ -88,6 +90,7 @@ function Compose({ initial, services, onClose }: { initial: { post?: StatusPost;
             <Field label="Title" htmlFor="sp-t"><Input id="sp-t" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={`${name ?? "UMS"} is unavailable`} /></Field>
           </>}
           <div className="space-y-1.5"><p className="text-sm font-medium">Where it stands</p><div className="flex flex-wrap gap-1.5">{(Object.keys(PSTATE) as StatusPost["state"][]).map((k) => <button key={k} type="button" onClick={() => setState(k)} className={cn("rounded-full px-3 py-1 text-sm ring-1", state === k ? "bg-primary text-primary-foreground ring-primary" : "ring-border")}>{PSTATE[k].label}</button>)}</div></div>
+          {!post && <label className="flex items-center justify-between rounded-lg border p-3 text-sm">Also show on the public status page<Switch checked={isPublic} onCheckedChange={setIsPublic} /></label>}
           <Field label="Message" htmlFor="sp-b"><Textarea id="sp-b" rows={3} value={body} onChange={(e) => setBody(e.target.value)} placeholder={state === "resolved" ? "Fixed. Everything is working normally again." : "We're on it. Finance, People and Studio are working normally."} /></Field>
         </div>
         <DialogFooter><Button variant="outline" onClick={onClose}>Cancel</Button><Button disabled={go.isPending || (!post && !picked.length)} onClick={() => go.mutate()}>Publish</Button></DialogFooter>

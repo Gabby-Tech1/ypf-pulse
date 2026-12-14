@@ -1,5 +1,6 @@
 /** Demo accounts for YPF Pulse: the technical team, two board members, and one staff member with no Pulse role. */
 import type { Role } from "../types"
+import { rememberedName } from "../api/pulse/names"
 
 export interface DemoUser {
   constituentId: string
@@ -26,7 +27,7 @@ export const DEMO_USERS: DemoUser[] = [
   { constituentId: "u-ama", fullName: "Ama Mensah", email: "ama.mensah@ypfafrica.org", title: "Accountant (uses YPF Finance)", roles: [] },
 ]
 
-export const nameOf = (id: string | null | undefined) => DEMO_USERS.find((u) => u.constituentId === id)?.fullName ?? (id === "system" ? "Pulse (automatic)" : id ? "Someone" : "System")
+export const nameOf = (id: string | null | undefined) => rememberedName(id) ?? DEMO_USERS.find((u) => u.constituentId === id)?.fullName ?? (id === "system" ? "Pulse (automatic)" : id ? "Someone" : "System")
 export const firstName = (id: string | null | undefined) => nameOf(id).split(" ")[0]
 
 /**

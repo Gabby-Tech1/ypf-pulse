@@ -3,16 +3,22 @@
 /** Releases & errors: what went out, and whether errors or speed changed after it. */
 import { Fragment, useMemo, useState } from "react"
 import { useQuery } from "@tanstack/react-query"
-import { Rocket, TrendingDown, TrendingUp } from "lucide-react"
+import { KeyRound, Rocket, TrendingDown, TrendingUp } from "lucide-react"
 import { ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
 import { ChartTip, rel, Section } from "@/components/pulse/bits"
-import { pulse } from "@/lib/data"
+import { DeployHooksDialog } from "@/components/pulse/deploy-hooks"
+import { Button } from "@/components/ui/button"
+import { pulse, runAdmin } from "@/lib/data"
+import { P } from "@/lib/permissions"
+import { useSession } from "@/lib/session"
 import { nameOf } from "@/lib/mock/seed"
-import type { Service } from "@/lib/pulse/types"
+import type { Deploy, Service } from "@/lib/pulse/types"
 import { cn } from "@/lib/utils"
 
 export default function ReleasesPage() {
   const q = useQuery({ queryKey: ["releases"], queryFn: () => pulse.releases() })
+  const { can } = useSession()
+  const [hooks, setHooks] = useState(false)
   const [app, setApp] = useState<Service["app"] | "all">("all")
   const data = q.data
   const spikes = useMemo(() => (data?.errors ?? []).map((e) => { const last = e.hourly.at(-1) ?? 0; const before = e.hourly.slice(-25, -1).reduce((a, b) => a + b, 0) / 24; return { app: e.app, last, before, spike: last > Math.max(3 * before, 8) } }), [data])
@@ -24,11 +30,11 @@ export default function ReleasesPage() {
   const deploys = data.deploys.filter((d) => Date.now() - Date.parse(d.at) < 48 * 3_600_000 && (app === "all" || d.app === app))
   return (
     <>
-      <PageHeader title="Releases & errors" description="Every release is recorded from CI and marked on the error chart, so &ldquo;it broke at 3 pm&rdquo; points to the 2:55 pm release." />
+      <PageHeader title="Releases & errors" description="Every release is recorded from CI and marked on the error chart, so &ldquo;it broke at 3 pm&rdquo; points to the 2:55 pm release." actions={runAdmin && can(P.HEALTH_MANAGE) && can(P.FINDINGS_ALL) && <Button variant="outline" onClick={() => setHooks(true)}><KeyRound /> CI deploy hooks</Button>} />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {spikes.map((s) => <button key={s.app} onClick={() => setApp(app === s.app ? "all" : s.app)} className={cn("surface p-4 text-left transition", app === s.app && "ring-2 ring-primary", s.spike && "ring-1 ring-red-500/50")}><p className="text-xs text-muted-foreground">{s.app}</p><p className="flex items-center gap-1.5 text-xl font-semibold tabular-nums">{s.last}{s.spike ? <TrendingUp className="size-4 text-red-500" /> : <TrendingDown className="size-4 text-emerald-500" />}</p><p className="text-[11px] text-muted-foreground">errors last hour · usual {s.before.toFixed(1)}</p></button>)}
+        {spikes.map((s) => <button key={s.app} onClick={() => setApp(app === s.app ? "all" : s.app)} className={cn("surface p-4 text-left transition", app === s.app && "ring-2 ring-primary", s.spike && "ring-1 ring-red-500/50")}><p className="text-xs text-muted-foreground">{s.app}</p><p className="flex items-center gap-1.5 text-xl font-semibold tabular-nums">{s.last}{s.last > s.before + 0.5 ? <TrendingUp className={cn("size-4", s.spike ? "text-red-500" : "text-amber-500")} /> : <TrendingDown className="size-4 text-emerald-500" />}</p><p className="text-[11px] text-muted-foreground">failed checks last hour · usual {s.before.toFixed(1)}</p></button>)}
       </div>
-      <Section title={`Errors per hour, last 48 hours${app === "all" ? "" : ` · ${app}`}`} description="From Sentry. Purple lines are releases.">
+      <Section title={`Errors per hour, last 48 hours${app === "all" ? "" : ` · ${app}`}`} description="Failed checks Pulse saw each hour (not an error tracker). Purple lines are releases.">
         <div className="p-5">
           <ErrorsChart series={shown} colorOf={(app) => `var(--viz-${(apps.indexOf(app) % 6) + 1})`} max={max} deploys={deploys} />
           <div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>48 h ago</span><span>now</span></div>
@@ -38,17 +44,31 @@ export default function ReleasesPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title={<span className="flex items-center gap-2"><Rocket className="size-4" /> Release log</span>}>
           <ul className="divide-y text-sm">{data.deploys.filter((d) => app === "all" || d.app === app).map((d) => (
-            <li key={d.id} className="flex items-start gap-3 px-5 py-3"><span className="w-16 text-xs font-medium">{d.app}</span><span className="min-w-0 flex-1"><span className="block">{d.note}</span><span className="font-mono text-[11px] text-muted-foreground">{d.version}</span></span><span className="text-right text-xs text-muted-foreground">{nameOf(d.actor)}<span className="block">{rel(d.at)}</span></span></li>
+            <li key={d.id} className="flex items-start gap-3 px-5 py-3"><span className="w-16 text-xs font-medium">{d.app}</span><span className="min-w-0 flex-1"><span className="block">{d.note}</span><span className="font-mono text-[11px] text-muted-foreground">{d.version}</span>{d.health && <Verdict h={d.health} />}</span><span className="text-right text-xs text-muted-foreground">{nameOf(d.actor)}<span className="block">{rel(d.at)}</span></span></li>
           ))}</ul>
         </Section>
-        <Section title="Slowest pages and endpoints" description="95th percentile this week vs. last week">
+        <Section title="Slowest services" description="Response time (95th percentile of Pulse's own checks) this week vs. last week">
           <ul className="divide-y text-sm">{data.slow.filter((s) => app === "all" || s.app === app).map((s, i) => { const ch = ((s.p95 - s.prev) / s.prev) * 100; return (
             <li key={i} className="flex items-center gap-3 px-5 py-3"><span className="w-16 text-xs font-medium">{s.app}</span><span className="min-w-0 flex-1 truncate font-mono text-xs">{s.route}</span><span className="tabular-nums">{s.p95.toLocaleString()} ms</span><ToneBadge tone={ch > 50 ? "bad" : ch > 10 ? "warn" : ch < -10 ? "good" : "muted"} dot={false}>{ch > 0 ? "+" : ""}{Math.round(ch)}%</ToneBadge></li>
           ) })}</ul>
         </Section>
       </div>
+      {data.timeline && data.timeline.length > 0 && (
+        <Section title="What changed" description="Releases, outages and maintenance together. An outage that starts within an hour of a release of the same app is flagged.">
+          <ul className="divide-y text-sm">{data.timeline.map((t, i) => (
+            <li key={i} className="flex items-start gap-3 px-5 py-3"><span className="w-20 text-xs font-medium capitalize">{t.kind}</span><span className="min-w-0 flex-1"><span className="block">{t.title}</span><span className="text-xs text-muted-foreground">{t.detail}</span></span>{t.suspect && <ToneBadge tone="bad" dot={false}>After a release</ToneBadge>}<span className="text-xs text-muted-foreground">{rel(t.at)}</span></li>
+          ))}</ul>
+        </Section>
+      )}
+      {hooks && runAdmin && <DeployHooksDialog admin={runAdmin} onClose={() => setHooks(false)} />}
     </>
   )
+}
+
+const VERDICT = { better: { text: "Faster / steadier after", tone: "good" }, worse: { text: "Worse after", tone: "bad" }, same: { text: "No change", tone: "muted" }, too_soon: { text: "Too soon to tell", tone: "muted" } } as const
+function Verdict({ h }: { h: NonNullable<Deploy["health"]> }) {
+  const v = VERDICT[h.verdict]
+  return <span className="mt-1 flex flex-wrap items-center gap-1.5"><ToneBadge tone={v.tone} dot={false}>{v.text}</ToneBadge><span className="text-[11px] text-muted-foreground">hour before: {h.before.failed} failed, {h.before.p95 ?? "—"} ms · after: {h.after.failed} failed, {h.after.p95 ?? "—"} ms</span></span>
 }
 
 const hourLabel = (i: number) => { const d = new Date(Date.now() - (47 - i) * 3_600_000); d.setMinutes(0, 0, 0); const end = new Date(d.getTime() + 3_600_000); return i === 47 ? `Last hour (since ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })})` : `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}–${end.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` }

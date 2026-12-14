@@ -11,6 +11,7 @@ export const STATE: Record<ServiceState, { label: string; tone: Tone; dot: strin
   degraded: { label: "Slow", tone: "warn", dot: "bg-amber-500" },
   down: { label: "Down", tone: "bad", dot: "bg-red-500" },
   maintenance: { label: "Maintenance", tone: "info", dot: "bg-sky-500" },
+  unknown: { label: "Not checked yet", tone: "muted", dot: "bg-slate-400" },
 }
 export const SEV: Record<Severity, { label: string; tone: Tone }> = {
   critical: { label: "Critical", tone: "bad" },
@@ -118,20 +119,20 @@ export function Spark({ values, className, height = 28, tone = "var(--viz-1)", l
 }
 
 /** 30 small bars, one per day, coloured by uptime. Hover a bar to see that day. */
-export function UptimeBars({ days, target, label }: { days: number[]; target: number; label?: (i: number) => string }) {
+export function UptimeBars({ days, target, label }: { days: (number | null)[]; target: number; label?: (i: number) => string }) {
   const { i, setI, bind } = useHoverIndex(days.length)
   const dayLabel = label ?? ((k: number) => { const d = new Date(Date.now() - (days.length - 1 - k) * 86_400_000); return k === days.length - 1 ? "Today" : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) })
   const fx = (k: number) => (k + 0.5) / days.length
   return (
-    <div className="relative outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded" {...bind} role="img" aria-label={`Uptime over ${days.length} days, lowest ${Math.min(...days).toFixed(2)}%. Focus and use the arrow keys to read each day.`}>
+    <div className="relative outline-none focus-visible:ring-2 focus-visible:ring-ring/50 rounded" {...bind} role="img" aria-label={`Uptime over ${days.length} days, lowest ${Math.min(...days.filter((d): d is number => d !== null), 100).toFixed(2)}%. Focus and use the arrow keys to read each day.`}>
       <div className="flex h-7 items-end gap-[2px]">
-        {days.map((d, k) => <span key={k} onPointerEnter={() => setI(k)} className={cn("h-full flex-1 rounded-[2px] transition-opacity", d >= target ? "bg-emerald-500/80" : d >= target - 0.5 ? "bg-amber-500/80" : "bg-red-500/80", i !== null && i !== k && "opacity-45")} />)}
+        {days.map((d, k) => <span key={k} onPointerEnter={() => setI(k)} className={cn("h-full flex-1 rounded-[2px] transition-opacity", d === null ? "bg-muted" : d >= target ? "bg-emerald-500/80" : d >= target - 0.5 ? "bg-amber-500/80" : "bg-red-500/80", i !== null && i !== k && "opacity-45")} />)}
       </div>
       {i !== null && (
         <ChartTip x={fx(i)}>
           <span className="block text-[10px] text-muted-foreground">{dayLabel(i)}</span>
-          <span className="font-medium tabular-nums">{days[i].toFixed(2)}% up</span>
-          <span className={cn("ml-1.5 text-[10px]", days[i] >= target ? "text-emerald-600" : "text-amber-600")}>{days[i] >= target ? "met target" : `below ${target}%`}</span>
+          {days[i] === null ? <span className="text-muted-foreground">No checks that day</span> : <><span className="font-medium tabular-nums">{days[i]!.toFixed(2)}% up</span>
+          <span className={cn("ml-1.5 text-[10px]", days[i]! >= target ? "text-emerald-600" : "text-amber-600")}>{days[i]! >= target ? "met target" : `below ${target}%`}</span></>}
         </ChartTip>
       )}
     </div>
@@ -155,4 +156,7 @@ export const minuteLabel = (count: number) => (i: number) => { const back = coun
 export const dayLabel = (count: number) => (i: number) => { const back = count - 1 - i; const d = new Date(Date.now() - back * 86_400_000); return back === 0 ? "Today" : back === 1 ? `Yesterday · ${d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}` : d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }) }
 export const msFormat = (v: number | null) => (v === null ? "Check failed" : `${v.toLocaleString("en-GB")} ms`)
 
-export const LEVEL_TONE: Record<"ok" | "warn" | "critical", Tone> = { ok: "good", warn: "warn", critical: "bad" }
+export const LEVEL_TONE: Record<"ok" | "warn" | "critical" | "unknown", Tone> = { ok: "good", warn: "warn", critical: "bad", unknown: "muted" }
+
+/** Average of the days that were checked (null when none were). */
+export const avgUptime = (days: (number | null)[]): number | null => { const v = days.filter((d): d is number => d !== null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null }

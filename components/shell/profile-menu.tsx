@@ -5,6 +5,7 @@
  * a premium icon theme switcher, PIN status, quick links, keyboard
  * shortcuts, and sign out.
  */
+import { SHORTCUTS } from "@/components/shell/shortcuts"
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useQuery } from "@tanstack/react-query"
@@ -17,6 +18,8 @@ import { auth, DATA_SOURCE, resetMockData } from "@/lib/data"
 import { ROLE_LABELS } from "@/lib/permissions"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
+
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 
 const initials = (name: string) => name.split(" ").map((p) => p[0]).slice(0, 2).join("")
 
@@ -55,14 +58,6 @@ export function ThemeSwitch({ className }: { className?: string }) {
   )
 }
 
-const SHORTCUTS: [string, string][] = [
-  ["⌘ / Ctrl  K", "Search pages, actions and documents"],
-  ["⌘ / Ctrl  J", "Ask GTAI"],
-  ["Esc", "Close a drawer or dialog"],
-  ["↑ ↓  then  Enter", "Move through search results and open one"],
-  ["Enter on a table row", "Open its details"],
-  ["0–9 and Backspace", "Type your approval PIN"],
-]
 
 export function ProfileMenu({ collapsed }: { collapsed: boolean }) {
   const { me, signOut } = useSession()
@@ -79,7 +74,7 @@ export function ProfileMenu({ collapsed }: { collapsed: boolean }) {
         <PopoverTrigger asChild>
           <button className={cn("group flex w-full items-center gap-3 rounded-xl p-2 text-left transition-colors hover:bg-sidebar-accent/70", collapsed && "justify-center p-1.5", open && "bg-sidebar-accent/70")} aria-label="Your account">
             <span className="relative">
-              <span className="flex size-9 items-center justify-center rounded-full bg-gradient-to-br from-[#6a2fa8] to-primary text-xs font-semibold text-white shadow-sm">{initials(me.fullName)}</span>
+              <Avatar className="size-9 shadow-sm">{me.photoUrl && <AvatarImage src={me.photoUrl} alt="" />}<AvatarFallback className="bg-gradient-to-br from-[#6a2fa8] to-primary text-xs font-semibold text-white">{initials(me.fullName)}</AvatarFallback></Avatar>
               <span className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-emerald-500 ring-2 ring-sidebar" />
             </span>
             {!collapsed && (
@@ -97,7 +92,7 @@ export function ProfileMenu({ collapsed }: { collapsed: boolean }) {
           <div className="relative overflow-hidden bg-gradient-to-br from-[#3b1561] via-[#4C1F78] to-[#6a2fa8] p-4 text-white">
             <div aria-hidden className="absolute -top-10 -right-10 size-32 rounded-full bg-[#FF7F0B]/30 blur-2xl" />
             <div className="relative flex items-center gap-3">
-              <span className="flex size-11 items-center justify-center rounded-full bg-white/15 text-sm font-semibold ring-2 ring-white/25">{initials(me.fullName)}</span>
+              <Avatar className="size-11 ring-2 ring-white/25">{me.photoUrl && <AvatarImage src={me.photoUrl} alt="" />}<AvatarFallback className="bg-white/15 text-sm font-semibold text-white">{initials(me.fullName)}</AvatarFallback></Avatar>
               <div className="min-w-0">
                 <p className="truncate font-semibold">{me.fullName}</p>
                 <p className="truncate text-xs text-white/70">{me.email}</p>

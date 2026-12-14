@@ -8,7 +8,7 @@ import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { useQuery } from "@tanstack/react-query"
 import { Command } from "cmdk"
-import { FileWarning, Search, Server, Siren } from "lucide-react"
+import { BookMarked, FileWarning, Search, Server, ShieldAlert, Siren } from "lucide-react"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { pulse } from "@/lib/data"
 import { formatMoney } from "@/lib/money"
@@ -42,11 +42,14 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
     onOpenChange(false)
     router.push(href)
   }
+  const [term, setTerm] = useState("")
+  const [debounced, setDebounced] = useState("")
+  useEffect(() => { const t = setTimeout(() => setDebounced(term.trim()), 200); return () => clearTimeout(t) }, [term])
   const records = useQuery({
-    queryKey: ["command-records"],
-    enabled: open,
-    staleTime: 30_000,
-    queryFn: async () => (await pulse.search()).map((r) => ({ id: r.id, icon: r.kind === "service" ? Server : r.kind === "finding" ? FileWarning : Siren, title: r.title, ref: r.ref, amount: null as string | null, href: r.href })),
+    queryKey: ["command-records", debounced],
+    enabled: open && debounced.length >= 2,
+    staleTime: 15_000,
+    queryFn: async () => (await pulse.search(debounced)).map((r) => ({ id: r.id, icon: r.kind === "service" ? Server : r.kind === "finding" ? FileWarning : r.kind === "incident" ? ShieldAlert : r.kind === "playbook" ? BookMarked : Siren, title: r.title, ref: r.ref, amount: null as string | null, href: r.href })),
   })
 
   return (
@@ -56,7 +59,7 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
         <Command loop className="flex max-h-[min(520px,70vh)] flex-col">
           <div className="flex items-center gap-2 border-b px-4">
             <Search className="size-4 text-muted-foreground" />
-            <Command.Input autoFocus placeholder="Search pages, services, findings or alerts…" className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
+            <Command.Input autoFocus value={term} onValueChange={setTerm} placeholder="Search pages, services, findings or alerts…" className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground" />
             <kbd className="rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">ESC</kbd>
           </div>
           <Command.List className="overflow-y-auto p-1">
@@ -83,10 +86,11 @@ export function CommandMenu({ open, onOpenChange }: { open: boolean; onOpenChang
                 </Command.Group>
               </div>
             ))}
+            {debounced.length >= 2 && <Command.Group heading="Search" className={groupCls}><Command.Item forceMount value={`all results ${debounced}`} onSelect={() => go(`/search?q=${encodeURIComponent(debounced)}`)} className={itemCls}><Search /><span className="flex-1">See every result for “{debounced}”</span></Command.Item></Command.Group>}
             {!!records.data?.length && (
               <Command.Group heading="Documents" className={groupCls}>
                 {records.data.map((r) => (
-                  <Command.Item key={r.id} value={`${r.ref ?? ""} ${r.title}`} onSelect={() => go(r.href)} className={itemCls}>
+                  <Command.Item key={r.id} forceMount value={`${r.id} ${r.ref ?? ""} ${r.title}`} onSelect={() => go(r.href)} className={itemCls}>
                     <r.icon />
                     <span className="flex-1 truncate">{r.title}</span>
                     <span className="font-mono text-xs text-muted-foreground">{r.ref}</span>

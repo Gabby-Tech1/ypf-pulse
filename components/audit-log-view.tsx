@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import { ErrorState, LoadingRows } from "@/components/common"
 import { downloadCsv } from "@/lib/export"
 import type { AuditEvent } from "@/lib/types"
+import { PersonName } from "@/components/person-avatar"
 
 export const AUDIT_PAGE_SIZE = 20
 
@@ -159,7 +160,7 @@ export function AuditLogView({
                   {e.actor === "system" ? <Bot className="size-4 text-muted-foreground" /> : <History className="size-4 text-muted-foreground" />}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm break-words"><span className="font-medium">{e.actor === "system" ? "Automation" : nameOf(e.actor)}</span> · {label(e.action)} · <span className="text-muted-foreground">{e.target}</span></p>
+                  <p className="text-sm break-words">{e.actor === "system" ? <span className="font-medium">Automation</span> : <PersonName id={e.actor} name={nameOf(e.actor)} className="font-medium" />} · {label(e.action)} · <span className="text-muted-foreground">{e.target}</span></p>
                   {e.detail && <p className="mt-0.5 text-xs break-all text-muted-foreground">{e.detail}</p>}
                   {e.reason && <p className="mt-1 rounded-lg bg-muted px-2.5 py-1 text-xs">“{e.reason}”</p>}
                   <p className="mt-1 text-xs text-muted-foreground sm:hidden">{new Date(e.at).toLocaleString()}</p>

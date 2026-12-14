@@ -16,7 +16,8 @@ import { ArrowUpRight, Check, ChevronDown, ChevronRight, ChevronsUpDown, CircleH
 import { FloatingDock } from "@/components/floating-dock"
 import { ProfileMenu } from "@/components/shell/profile-menu"
 import { CommandMenu, useCommandMenu } from "@/components/shell/command-menu"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Shortcuts } from "@/components/shell/shortcuts"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { DATA_SOURCE, pulse, resetMockData } from "@/lib/data"
@@ -276,13 +277,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button className="relative rounded-full ring-offset-2 ring-offset-background transition-shadow hover:ring-2 hover:ring-primary/30 focus-visible:ring-2 focus-visible:ring-ring" aria-label="Account">
-                <Avatar className="size-8"><AvatarFallback className="bg-gradient-to-br from-[#6a2fa8] to-primary text-xs font-semibold text-white">{initials(me?.fullName ?? "?")}</AvatarFallback></Avatar>
+                <Avatar className="size-8">{me?.photoUrl && <AvatarImage src={me.photoUrl} alt="" />}<AvatarFallback className="bg-gradient-to-br from-[#6a2fa8] to-primary text-xs font-semibold text-white">{initials(me?.fullName ?? "?")}</AvatarFallback></Avatar>
                 <span className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-background" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" sideOffset={8} className="w-60 rounded-xl p-1.5">
               <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2">
-                <Avatar className="size-9"><AvatarFallback className="bg-gradient-to-br from-[#6a2fa8] to-primary text-xs font-semibold text-white">{initials(me?.fullName ?? "?")}</AvatarFallback></Avatar>
+                <Avatar className="size-9">{me?.photoUrl && <AvatarImage src={me.photoUrl} alt="" />}<AvatarFallback className="bg-gradient-to-br from-[#6a2fa8] to-primary text-xs font-semibold text-white">{initials(me?.fullName ?? "?")}</AvatarFallback></Avatar>
                 <span className="min-w-0">
                   <span className="block truncate font-medium">{me?.fullName}</span>
                   <span className="block truncate text-xs font-normal text-muted-foreground">{me?.roles[0] ? ROLE_LABELS[me.roles[0]] : me?.title}</span>
@@ -299,6 +300,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main data-app-main className={cn("mx-auto w-full flex-1 space-y-6 px-4 pt-6 pb-28 transition-[max-width] duration-300 sm:px-6 lg:pt-8", collapsed ? "max-w-none lg:px-6" : "max-w-[1600px] lg:px-8")}>{children}</main>
       </div>
       <CommandMenu open={cmd.open} onOpenChange={cmd.setOpen} />
+      <Shortcuts />
       <FloatingDock />
     </div>
   )

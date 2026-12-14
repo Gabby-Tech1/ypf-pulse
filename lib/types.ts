@@ -19,6 +19,8 @@ export interface Me {
   fullName: string
   email: string
   title: string
+  /** Profile photo from the YPF account (API mode). */
+  photoUrl?: string | null
   roles: Role[]
   /** The YPF apps this person can open (from /core/me). Absent in demo mode. */
   apps?: string[]

@@ -15,20 +15,28 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea"
 import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
-import { DEMO_USERS, firstName, nameOf } from "@/lib/mock/seed"
-import { isTechnical, P } from "@/lib/permissions"
+import { firstName, nameOf } from "@/lib/mock/seed"
+import { P } from "@/lib/permissions"
 import type { Runbook } from "@/lib/pulse/types"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
+import { PersonName } from "@/components/person-avatar"
 
-const RESPONDERS = DEMO_USERS.filter((u) => u.roles.some((r) => r === "pulse.responder" || r === "pulse.engineer"))
 
 export default function OnCallPage() {
   const qc = useQueryClient()
   const { can } = useSession()
   const q = useQuery({ queryKey: ["oncall"], queryFn: () => pulse.oncall() })
+  const team = useQuery({ queryKey: ["run-team"], queryFn: () => pulse.runTeam() })
+  const RESPONDERS = (team.data ?? []).filter((u) => u.roles.some((r) => r === "pulse.responder" || r === "pulse.engineer" || r === "pulse.lead" || r === "pulse.analyst"))
+  const [draft, setDraft] = useState<Record<string, { p?: string; b?: string }>>({})
+  const pick = (w: { weekStart: string; primary: string; backup: string }, who: "p" | "b", v: string) => {
+    const d = { p: draft[w.weekStart]?.p ?? w.primary, b: draft[w.weekStart]?.b ?? w.backup, [who]: v }
+    setDraft((x) => ({ ...x, [w.weekStart]: d }))
+    if (d.p && d.b) setWeek.mutate({ w: w.weekStart, p: d.p, b: d.b }, { onSuccess: () => setDraft((x) => { const n = { ...x }; delete n[w.weekStart]; return n }) })
+  }
   const [editing, setEditing] = useState<Runbook | "new" | null>(null)
-  const setWeek = useMutation({ mutationFn: (v: { w: string; p: string; b: string }) => pulse.setWeek(v.w, v.p, v.b), onSuccess: () => { toast.success("Rota updated; they've been told"); void qc.invalidateQueries({ queryKey: ["oncall"] }) }, onError: (e) => toast.error(errorMessage(e)) })
+  const setWeek = useMutation({ mutationFn: (v: { w: string; p: string; b: string }) => pulse.setWeek(v.w, v.p, v.b), onSuccess: () => { toast.success("Rota updated"); void qc.invalidateQueries({ queryKey: ["oncall"] }) }, onError: (e) => toast.error(errorMessage(e)) })
   if (q.error) return <ErrorState error={q.error} />
   if (!q.data) return <LoadingRows rows={6} />
   const now = Date.now()
@@ -40,9 +48,9 @@ export default function OnCallPage() {
           <li key={w.weekStart} className={cn("flex flex-wrap items-center gap-3 px-5 py-3 text-sm", current && "bg-primary/5", past && "opacity-60")}>
             <span className="w-40"><span className="block font-medium">Week of {new Date(w.weekStart).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</span>{current && <ToneBadge tone="brand">This week</ToneBadge>}</span>
             {can(P.ONCALL) && !past ? <>
-              <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Primary</span><Select value={w.primary} onValueChange={(v) => setWeek.mutate({ w: w.weekStart, p: v, b: w.backup })}><SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger><SelectContent>{RESPONDERS.map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></label>
-              <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Backup</span><Select value={w.backup} onValueChange={(v) => setWeek.mutate({ w: w.weekStart, p: w.primary, b: v })}><SelectTrigger size="sm" className="w-44"><SelectValue /></SelectTrigger><SelectContent>{DEMO_USERS.filter((u) => isTechnical(u.roles)).map((u) => <SelectItem key={u.constituentId} value={u.constituentId}>{u.fullName}</SelectItem>)}</SelectContent></Select></label>
-            </> : <span className="text-muted-foreground"><span className="font-medium text-foreground">{nameOf(w.primary)}</span> · backup {nameOf(w.backup)}</span>}
+              <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Primary</span><Select value={draft[w.weekStart]?.p ?? w.primary} onValueChange={(v) => pick(w, "p", v)}><SelectTrigger size="sm" className="w-44"><SelectValue placeholder="Choose" /></SelectTrigger><SelectContent>{RESPONDERS.map((u) => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}</SelectContent></Select></label>
+              <label className="flex items-center gap-2"><span className="text-xs text-muted-foreground">Backup</span><Select value={draft[w.weekStart]?.b ?? w.backup} onValueChange={(v) => pick(w, "b", v)}><SelectTrigger size="sm" className="w-44"><SelectValue placeholder="Choose" /></SelectTrigger><SelectContent>{(team.data ?? []).map((u) => <SelectItem key={u.id} value={u.id}>{u.name}</SelectItem>)}</SelectContent></Select></label>
+            </> : <span className="text-muted-foreground">{w.primary ? <><PersonName id={w.primary} name={nameOf(w.primary)} className="font-medium text-foreground" /> · backup <PersonName id={w.backup} name={nameOf(w.backup)} /></> : "Nobody assigned"}</span>}
           </li>
         ) })}</ul>
       </Section>

@@ -3,7 +3,7 @@
  * listed in `suite.ts`; this file is only this app's menu and quick actions.
  */
 import {
-  Activity, Bell, BookOpen, Clock4, CreditCard, FileWarning, Gauge, Home, KeyRound, Laptop, Megaphone, PhoneCall, Plus, Rocket, Settings, ShieldBan, ShieldAlert, Siren, Server, Wrench, type LucideIcon,
+  Activity, Bell, BookOpen, BookMarked, FlaskConical, Mail, Plug, Search as SearchIcon, ListTodo, Clock4, CreditCard, FileWarning, Gauge, Home, KeyRound, Laptop, Megaphone, PhoneCall, Plus, Rocket, Settings, ShieldBan, ShieldAlert, Siren, Server, Wrench, type LucideIcon,
 } from "lucide-react"
 import { isTechnical, P, type Permission } from "@/lib/permissions"
 import type { Role } from "@/lib/types"
@@ -81,6 +81,7 @@ export const PULSE: AppModule = {
       items: [
         { href: "/", label: "Overview", icon: Home, need: P.HEALTH_READ, description: "Is everything up, safe and paid for?" },
         { href: "/clock", label: "Clock in", icon: Clock4, description: "Clock in and out with a selfie and your location; your hours go to HR", keywords: ["attendance", "clock", "check in", "hours", "timesheet", "work"] },
+        { href: "/todo", label: "To do", icon: ListTodo, description: "Everything waiting for you, from every part of Pulse", keywords: ["tasks", "inbox", "waiting"] },
         { href: "/alerts", label: "Alerts", icon: Siren, need: P.HEALTH_READ, badge: "tasks", description: "Outages, low credits, missed jobs and attacks, newest first", keywords: ["incidents", "on call", "page", "notifications"] },
       ],
     },
@@ -95,19 +96,29 @@ export const PULSE: AppModule = {
       ],
     },
     {
+      label: "Respond",
+      items: [
+        { href: "/incidents", label: "Incidents", icon: Siren, need: P.HEALTH_READ, description: "Run a serious problem from detection to review", keywords: ["incident", "outage", "breach", "commander", "review", "game day"] },
+        { href: "/playbooks", label: "Playbooks", icon: BookMarked, need: P.HEALTH_READ, description: "Step-by-step guides for the problems we expect", keywords: ["runbook", "checklist", "account takeover", "ransomware", "leaked secret"] },
+        { href: "/posture", label: "Posture", icon: Gauge, need: P.HEALTH_READ, description: "How safe and reliable YPF is, with where each figure came from", keywords: ["score", "sla", "mttr", "uptime", "mfa", "backups", "certificates"] },
+        { href: "/disclosures", label: "Reports from outside", icon: Mail, need: P.FINDINGS_ALL, description: "Weaknesses reported through the public form", keywords: ["disclosure", "security.txt", "bug bounty", "researcher"] },
+      ],
+    },
+    {
       label: "Security",
       items: [
         { href: "/findings", label: "Findings", icon: FileWarning, need: P.FINDINGS_READ, description: "Weaknesses in code, servers, websites and email, with owners and deadlines", keywords: ["vulnerability", "cve", "secret", "dependency", "scan"] },
-        { href: "/blocks", label: "Blocks", icon: ShieldBan, need: P.HEALTH_READ, description: "What's blocked right now, and bigger actions", keywords: ["ip", "throttle", "kill switch", "attack", "revoke"] },
+        { href: "/blocks", label: "Blocks", icon: ShieldBan, need: P.ALERTS_READ, description: "What's blocked right now, and bigger actions", keywords: ["ip", "throttle", "kill switch", "attack", "revoke"] },
         { href: "/assets", label: "Assets", icon: ShieldAlert, need: P.HEALTH_READ, description: "What we watch and scan, with owners", keywords: ["repo", "domain", "inventory"] },
-        { href: "/devices", label: "Devices", icon: Laptop, need: P.HEALTH_READ, description: "Laptops and phones used for YPF work", keywords: ["phone", "laptop", "lost", "mdm"] },
+        { href: "/devices", label: "Devices", icon: Laptop, need: P.DEVICES, description: "Laptops and phones used for YPF work", keywords: ["phone", "laptop", "lost", "mdm"] },
       ],
     },
     {
       label: "Team",
       items: [
         { href: "/oncall", label: "On-call & runbooks", icon: PhoneCall, need: P.HEALTH_READ, description: "Who's on call, and what to do when", keywords: ["rota", "runbook", "playbook", "escalation"] },
-        { href: "/access", label: "Access", icon: KeyRound, need: P.HEALTH_READ, description: "Admin accounts, MFA and leavers", keywords: ["admin", "mfa", "leaver", "offboarding"] },
+        { href: "/access", label: "Access", icon: KeyRound, need: P.ACCESS, description: "Admin accounts, MFA and leavers", keywords: ["admin", "mfa", "leaver", "offboarding"] },
+        { href: "/integrations", label: "Integrations", icon: Plug, need: P.HEALTH_READ, description: "What Pulse is connected to, and how to connect the rest", keywords: ["connectors", "sentry", "github", "setup", "ai"] },
         { href: "/summary", label: "Board summary", icon: Gauge, need: P.SUMMARY_READ, description: "One page a month for the board", keywords: ["report", "board", "risk"] },
       ],
     },
@@ -121,6 +132,9 @@ export const PULSE: AppModule = {
     },
   ],
   actions: [
+    { id: "incident", label: "Open an incident", description: "A serious problem that needs one person in charge", href: "/incidents?new=1", icon: Siren, need: P.INCIDENTS, keywords: ["outage", "attack", "breach"] },
+    { id: "gameday", label: "Start a game day", description: "Practise a playbook; nothing is real", href: "/incidents", icon: FlaskConical, need: P.INCIDENTS, keywords: ["drill", "practice", "tabletop"] },
+    { id: "search", label: "Search everything", description: "Alerts, findings, incidents, services, assets", href: "/search", icon: SearchIcon, need: P.HEALTH_READ },
     { id: "status", label: "Post a status update", description: "Tell staff what's wrong and that you're on it", href: "/status?new=1", icon: Megaphone, need: P.STATUS_POST },
     { id: "maint", label: "Plan maintenance", description: "Silence alerts and show a banner", href: "/services?maintenance=1", icon: Wrench, need: P.HEALTH_MANAGE },
     { id: "block", label: "Block an address", description: "Stop an attacking IP for a few hours", href: "/blocks?new=1", icon: ShieldBan, need: P.BLOCKS_LIFT },

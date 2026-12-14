@@ -37,10 +37,7 @@ const REASONS: Partial<Record<Action["kind"], string[]>> = {
   maintenance: ["Under active attack", "Data exposure being investigated", "Emergency fix being deployed"],
 }
 const FREEZE_SCOPES: SearchOption[] = [
-  { value: "All payouts", label: "All payouts", hint: "Supplier payments, payroll, advances and refunds" },
-  { value: "Supplier payments", label: "Supplier payments only", hint: "Payment batches to suppliers" },
-  { value: "Payroll", label: "Payroll only", hint: "The next payroll release" },
-  { value: "Advances and petty cash", label: "Advances and petty cash", hint: "Cash advances and petty cash top-ups" },
+  { value: "All payouts", label: "All payouts", hint: "Finance's emergency stop: supplier payments, payroll, advances and refunds all pause" },
 ]
 
 function ReasonChips({ kind, value, onPick }: { kind: Action["kind"]; value: string; onPick: (r: string) => void }) {

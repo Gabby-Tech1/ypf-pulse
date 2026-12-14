@@ -9,7 +9,7 @@ import { useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { AlertTriangle, BellRing, CheckCircle2, KeyRound, Laptop, MapPinOff, Smartphone, Tablet } from "lucide-react"
 import { toast } from "sonner"
-import { ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
+import { EmptyState, ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
 import { Field } from "@/components/kit/detail"
 import { rel } from "@/components/pulse/bits"
 import { useStepUp } from "@/components/step-up"
@@ -23,6 +23,7 @@ import { P } from "@/lib/permissions"
 import type { Device } from "@/lib/pulse/types"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
+import { PersonName } from "@/components/person-avatar"
 
 const ICON = { laptop: Laptop, phone: Smartphone, tablet: Tablet }
 const stateOf = (d: Device) => (d.lostAt ? "lost" : !d.check ? "unchecked" : Date.parse(d.check.expiresAt) < Date.now() ? "expired" : d.check.passed ? "ok" : "failing")
@@ -42,20 +43,20 @@ export default function DevicesPage() {
     <>
       <PageHeader title="Devices" description="Laptops, phones and tablets used for YPF work. Staff register and check their own from Settings → Security → My devices in their app; a check lasts 90 days." />
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Stat label="Passing" value={`${Math.round((passing / Math.max(1, active.length)) * 100)}%`} hint={`${passing} of ${active.length} devices`} />
+        <Stat label="Passing" value={active.length ? `${Math.round((passing / active.length) * 100)}%` : "—"} hint={`${passing} of ${active.length} devices`} />
         <Stat label="Need a fix" value={active.filter((d) => stateOf(d) === "failing").length} />
         <Stat label="Check overdue or never done" value={active.filter((d) => ["expired", "unchecked"].includes(stateOf(d))).length} />
         <Stat label="Reported lost" value={q.data.length - active.length} />
       </div>
-      <ul className="divide-y overflow-hidden rounded-2xl border bg-card">{q.data.map((d) => { const st = stateOf(d); const I = ICON[d.kind]; return (
+      {q.data.length === 0 ? <EmptyState icon={Laptop} title="No devices registered yet" description="Staff add the laptops and phones they use for YPF work from their own account, and run the quick security check there." /> : <ul className="divide-y overflow-hidden rounded-2xl border bg-card">{q.data.map((d) => { const st = stateOf(d); const I = ICON[d.kind]; return (
         <li key={d.id} className={cn("flex flex-wrap items-center gap-3 px-5 py-3 text-sm", st === "lost" && "opacity-70")}>
           <I className="size-5 text-muted-foreground" />
-          <span className="min-w-0 flex-1"><span className="block font-medium">{d.name}</span><span className="text-xs text-muted-foreground">{nameOf(d.owner)} · {d.os} {d.osVersion} · {d.ownership === "ypf" ? "YPF-owned" : "personal"} · uses {d.apps.join(", ")} · seen {rel(d.lastSeen)}</span>{d.check?.failed.length ? <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300"><AlertTriangle className="size-3" /> {d.check.failed.join("; ")}</span> : null}</span>
+          <span className="min-w-0 flex-1"><span className="block font-medium">{d.name}</span><span className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground"><PersonName id={d.owner} name={nameOf(d.owner)} /> · {d.os} {d.osVersion} · {d.ownership === "ypf" ? "YPF-owned" : "personal"} · uses {d.apps.join(", ")} · seen {rel(d.lastSeen)}</span>{d.check?.failed.length ? <span className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300"><AlertTriangle className="size-3" /> {d.check.failed.join("; ")}</span> : null}</span>
           <ToneBadge tone={LABEL[st].tone}>{st === "ok" ? <><CheckCircle2 className="size-3" /> {LABEL[st].t}</> : LABEL[st].t}</ToneBadge>
           {st !== "lost" && st !== "ok" && <Button size="sm" variant="ghost" onClick={() => remind.mutate(d.id)}><BellRing /> Remind</Button>}
           {st !== "lost" && can(P.DEVICES) && <Button size="sm" variant="outline" onClick={() => setLost(d)}><MapPinOff /> Lost</Button>}
         </li>
-      ) })}</ul>
+      ) })}</ul>}
       {lost && <Lost d={lost} onClose={() => setLost(null)} onDone={() => { void qc.invalidateQueries({ queryKey: ["devices"] }); void qc.invalidateQueries({ queryKey: ["actions"] }) }} />}
     </>
   )

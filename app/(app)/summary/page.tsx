@@ -3,8 +3,9 @@
 /** Board summary: one page a month in plain language. Numbers come from Pulse's data; GTAI drafts the words; the lead edits and publishes. */
 import { useEffect, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { Gauge, KeyRound, Printer } from "lucide-react"
+import { Gauge, KeyRound, Printer, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
+import { Callout } from "@/components/kit/detail"
 import { EmptyState, ErrorState, LoadingRows, PageHeader, ToneBadge } from "@/components/common"
 import { GtaiMark } from "@/components/floating-dock"
 import { useStepUp } from "@/components/step-up"
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils"
 
 const LEVEL: Record<BoardSummary["riskLevel"], { tone: "good" | "info" | "warn" | "bad"; meaning: string }> = {
   Low: { tone: "good", meaning: "No serious weaknesses open; everything on track." },
-  Guarded: { tone: "info", meaning: "A few high-risk items open, all on schedule." },
+  Guarded: { tone: "info", meaning: "Something needs watching, but nothing serious is open or overdue." },
   Elevated: { tone: "warn", meaning: "A critical item open, or several high ones." },
   High: { tone: "bad", meaning: "Serious items open and overdue; needs attention." },
 }
@@ -35,7 +36,10 @@ export default function SummaryPage() {
   const [text, setText] = useState("")
   const [pick, setPick] = useState<string | null>(null)
   useEffect(() => { if (q.data?.current && !text) setText(q.data.current.text) }, [q.data, text])
-  const publish = useMutation({ mutationFn: () => withStepUp(() => pulse.publishSummary(text), "Publish the board summary"), onSuccess: () => { toast.success("Published. Board members have been told."); void qc.invalidateQueries({ queryKey: ["summaries"] }) }, onError: (e) => { if (!isStepUpError(e)) toast.error(errorMessage(e)) } })
+  const [aiNote, setAiNote] = useState<string | null>(null)
+  const redraft = useMutation({ mutationFn: (ai: boolean) => pulse.draftSummary(q.data?.current?.month ?? new Date().toISOString().slice(0, 7), ai), onSuccess: (r) => { if (r.text) setText(r.text); setAiNote(r.aiNote ?? null); toast.success("Draft updated from the latest numbers"); void qc.invalidateQueries({ queryKey: ["summaries"] }) }, onError: (e) => toast.error(errorMessage(e)) })
+  const publish = useMutation({ mutationFn: () => withStepUp(() => pulse.publishSummary(text, shownMonth()), "Publish the board summary"), onSuccess: () => { toast.success("Published. Board members have been told."); void qc.invalidateQueries({ queryKey: ["summaries"] }) }, onError: (e) => { if (!isStepUpError(e)) toast.error(errorMessage(e)) } })
+  const shownMonth = () => q.data?.current?.month ?? new Date().toISOString().slice(0, 7)
   if (q.error) return <ErrorState error={q.error} />
   if (!q.data) return <LoadingRows rows={6} />
   const all = [...(q.data.current && !q.data.list.some((x) => x.month === q.data.current!.month) ? [q.data.current] : []), ...q.data.list]
@@ -56,17 +60,20 @@ export default function SummaryPage() {
           <div className="text-right"><p className="text-xs text-muted-foreground">Risk level</p><ToneBadge tone={LEVEL[shown.riskLevel].tone} className="text-sm">{shown.riskLevel}</ToneBadge></div>
         </header>
         <p className="text-sm text-muted-foreground">{LEVEL[shown.riskLevel].meaning}</p>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-muted/50 p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className="text-lg font-semibold tabular-nums">{typeof shown.metrics[k] === "number" ? (shown.metrics[k] as number).toLocaleString() : shown.metrics[k]}</p></div>)}</div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{METRICS.map(([k, label]) => <div key={k} className="rounded-xl bg-muted/50 p-3"><p className="text-[11px] text-muted-foreground">{label}</p><p className={cn("text-lg font-semibold tabular-nums", shown.metrics[k] === "Not measured" && "text-sm font-normal text-muted-foreground")}>{typeof shown.metrics[k] === "number" ? (shown.metrics[k] as number).toLocaleString() : shown.metrics[k] ?? "Not measured"}</p>{shown.metricSources?.[k] && <p className="text-[10px] text-muted-foreground print:hidden">{shown.metricSources[k]}</p>}</div>)}</div>
+        {shown.riskBasis && <p className="text-xs text-muted-foreground">{shown.riskBasis}</p>}
         {isDraft && can(P.SUMMARY_PUBLISH) ? (
           <div className="space-y-2 print:hidden">
-            <p className="flex items-center gap-2 text-sm font-medium"><GtaiMark className="size-5" animated={false} /> Draft by GTAI from the numbers above. Edit it, then publish.</p>
+            <div className="flex flex-wrap items-center gap-2"><p className="mr-auto flex items-center gap-2 text-sm font-medium"><GtaiMark className="size-5" animated={redraft.isPending} /> The numbers above are worked out by Pulse. Edit the words, then publish.</p><Button variant="outline" size="sm" disabled={redraft.isPending} onClick={() => redraft.mutate(false)}><RefreshCw /> Plain draft</Button><Button variant="outline" size="sm" disabled={redraft.isPending} onClick={() => redraft.mutate(true)}><GtaiMark className="size-4" animated={false} /> Reword with GTAI</Button></div>
+            {aiNote && <Callout tone="info" title="About the draft">{aiNote}</Callout>}
+            {shown.notMeasured && shown.notMeasured.length > 0 && <p className="text-xs text-muted-foreground">Not measured yet: {shown.notMeasured.join(", ").toLowerCase()}.</p>}
             <Textarea rows={12} value={text} onChange={(e) => setText(e.target.value)} aria-label="Summary text" />
             <div className="flex justify-end"><Button disabled={publish.isPending} onClick={() => publish.mutate()}><KeyRound /> Publish to the board</Button></div>
           </div>
         ) : (
           <div className="space-y-3 text-[15px] leading-relaxed">{shown.text.split("\n").filter((l) => l.trim()).map((l, i) => <p key={i}>{l.split(/(\*\*[^*]+\*\*)/g).map((x, j) => (x.startsWith("**") ? <strong key={j}>{x.slice(2, -2)}</strong> : x))}</p>)}</div>
         )}
-        <footer className="border-t pt-3 text-xs text-muted-foreground">{shown.publishedAt ? `Published by ${nameOf(shown.publishedBy)} on ${new Date(shown.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "Draft: not yet sent to the board."} Figures come from YPF Pulse; the wording was drafted with AI and approved by a person.</footer>
+        <footer className="border-t pt-3 text-xs text-muted-foreground">{shown.publishedAt ? `Published by ${shown.publishedByName ?? nameOf(shown.publishedBy)} on ${new Date(shown.publishedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "Draft: not yet sent to the board."} Figures come from YPF Pulse; the wording may be AI-assisted and was approved by a person.</footer>
       </article>
     </>
   )

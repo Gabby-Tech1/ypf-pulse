@@ -68,8 +68,9 @@ function GtaiPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (o: bo
     try {
       const [answer] = await Promise.all([pulse.askGtai(q), new Promise((r) => setTimeout(r, 400))])
       setMsgs((ms) => [...ms, { id: Date.now() + 1, role: "gtai", text: answer.text, answer, shown: 0 }])
-    } catch {
-      setMsgs((ms) => [...ms, { id: Date.now() + 1, role: "gtai", text: "Sorry, I couldn't get that just now. Please try again." }])
+    } catch (e) {
+      const off = e instanceof Error && /AI|switched off|usage limit/i.test(e.message)
+      setMsgs((ms) => [...ms, { id: Date.now() + 1, role: "gtai", text: off ? `${(e as Error).message} The rest of Pulse works as normal.` : "Sorry, I couldn't get that just now. Please try again." }])
     } finally {
       setThinking(false)
     }

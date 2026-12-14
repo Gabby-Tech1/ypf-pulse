@@ -5,6 +5,7 @@
  * auto-blocking policy and kill switch, fix deadlines, your approval PIN, and
  * the audit log. Policy changes need the lead's PIN and a reason.
  */
+import { NotificationsTab, ProfileTab } from "@/components/pulse/settings-account"
 import { AuditLogView, pageLocally } from "@/components/audit-log-view"
 import { Suspense, useState } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
@@ -19,16 +20,17 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
-import { pulse } from "@/lib/data"
+import { DATA_SOURCE, pulse } from "@/lib/data"
 import { errorMessage, isStepUpError } from "@/lib/api-error"
 import { downloadCsv } from "@/lib/export"
 import { firstName, nameOf } from "@/lib/mock/seed"
 import { P } from "@/lib/permissions"
+import { RuleReplay } from "@/components/pulse/defence-extras"
 import type { Rule, Severity } from "@/lib/pulse/types"
 import { useSession } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
-const TABS = [{ id: "rules", label: "Detection rules", icon: ListChecks }, { id: "blocking", label: "Automatic blocking", icon: ShieldCheck }, { id: "deadlines", label: "Fix deadlines", icon: Timer }, { id: "pin", label: "My approval PIN", icon: KeyRound }, { id: "audit", label: "Audit log", icon: History }] as const
+const TABS = [{ id: "profile", label: "My profile", icon: ShieldCheck }, { id: "notifications", label: "Notifications", icon: ListChecks }, { id: "rules", label: "Detection rules", icon: ListChecks }, { id: "blocking", label: "Automatic blocking", icon: ShieldCheck }, { id: "deadlines", label: "Fix deadlines", icon: Timer }, { id: "pin", label: "My approval PIN", icon: KeyRound }, { id: "audit", label: "Audit log", icon: History }] as const
 const MODE: Record<Rule["mode"], { label: string; tone: "muted" | "info" | "warn" | "brand" }> = { off: { label: "Off", tone: "muted" }, dry_run: { label: "Watch only", tone: "info" }, alert: { label: "Alert", tone: "warn" }, auto: { label: "Alert + automatic", tone: "brand" } }
 
 export default function Page() { return <Suspense><Settings /></Suspense> }
@@ -39,13 +41,16 @@ function Settings() {
   const path = usePathname()
   const { can } = useSession()
   const tabs = TABS.filter((t) => t.id !== "audit" || can(P.AUDIT))
-  const tab = tabs.find((t) => t.id === sp.get("tab")) ?? tabs[0]
+  const want = sp.get("tab") === "security" ? "pin" : sp.get("tab")
+  const tab = tabs.find((t) => t.id === want) ?? tabs.find((t) => t.id === "rules") ?? tabs[0]
   return (
     <>
       <PageHeader title="Settings" description="How Pulse detects and responds. Changes to rules and policy are recorded and the team is told." />
       <div className="grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)]">
         <nav className="space-y-1 lg:sticky lg:top-20 lg:self-start" aria-label="Settings sections">{tabs.map((t) => <button key={t.id} onClick={() => router.replace(`${path}?tab=${t.id}`, { scroll: false })} className={cn("flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm", tab.id === t.id ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground")}><t.icon className="size-4" /> {t.label}</button>)}</nav>
         <div className="min-w-0 space-y-4">
+          {tab.id === "profile" && <ProfileTab />}
+          {tab.id === "notifications" && <NotificationsTab />}
           {tab.id === "rules" && <Rules />}
           {tab.id === "blocking" && <Blocking />}
           {tab.id === "deadlines" && <Deadlines />}
@@ -101,7 +106,7 @@ function Rules() {
                   {manage && !mine && <><Button size="sm" variant="outline" className="h-7" onClick={() => setDeclining(r)}>Decline</Button><Button size="sm" className="h-7" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, approve: true, note: "" })}><KeyRound /> Approve</Button></>}
                 </div>
               )}
-              {(manage || draft) && <div className="flex flex-wrap gap-1.5">{(["off", "dry_run", "alert", "auto"] as const).filter((m) => m !== "auto" || r.autoActions.length).map((m) => <Button key={m} size="sm" variant={r.mode === m ? "default" : "outline"} className="h-7" disabled={set.isPending || r.mode === m} onClick={() => pick(r, m)}>{MODE[m].label}</Button>)}</div>}
+              {(manage || draft) && <div className="flex flex-wrap items-center gap-1.5"><RuleReplay ruleKey={r.key} />{(["off", "dry_run", "alert", "auto"] as const).filter((m) => m !== "auto" || r.autoActions.length).map((m) => <Button key={m} size="sm" variant={r.mode === m ? "default" : "outline"} className="h-7" disabled={set.isPending || r.mode === m} onClick={() => pick(r, m)}>{MODE[m].label}</Button>)}</div>}
             </li>
           )
         })}</ul>
@@ -213,7 +218,7 @@ function Audit() {
         <AuditLogView
           queryKey={["pulse"]}
           load={async (p) => pageLocally(await pulse.auditLog(), p, (e) => `${nameOf(e.actor)} ${label(e.action)} ${e.target} ${e.detail ?? ""} ${e.reason ?? ""}`)}
-          nameOf={nameOf}
+          nameOf={DATA_SOURCE === "api" ? (a: string) => a : nameOf}
           label={label}
           csvName="ypf-pulse-audit"
           emptyText="Nothing recorded yet. Actions you take in Pulse appear here."

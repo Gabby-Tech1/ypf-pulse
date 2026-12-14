@@ -16,7 +16,10 @@ import { pulse } from "@/lib/data"
 import { errorMessage } from "@/lib/api-error"
 import { ACTION_LABEL } from "@/lib/pulse/labels"
 import { firstName, nameOf } from "@/lib/mock/seed"
+import { OpenIncidentButton } from "@/components/pulse/open-incident-button"
+import { AttackTimeline } from "@/components/pulse/defence-extras"
 import { cn } from "@/lib/utils"
+import { PersonName } from "@/components/person-avatar"
 
 const VERDICTS = [{ id: "true_positive", label: "Real, handled" }, { id: "benign", label: "Real but harmless" }, { id: "false_positive", label: "False alarm" }] as const
 
@@ -40,12 +43,13 @@ export default function AlertPage({ params }: { params: Promise<{ id: string }> 
         <h1 className="mr-auto text-xl font-semibold">{a.title}</h1>
         <ToneBadge tone={SEV[a.severity].tone}>{SEV[a.severity].label}</ToneBadge>
         {a.status === "new" && <Button size="sm" onClick={() => ack.mutate()} disabled={ack.isPending}><Hand /> I&apos;m on it</Button>}
+        {a.status !== "closed" && <OpenIncidentButton alert={{ id: a.id, title: a.title, severity: a.severity, kind: a.kind, subject: a.subject }} />}
         {a.serviceId && <Button asChild size="sm" variant="outline"><Link href={`/services/${a.serviceId}`}><Server /> Service</Link></Button>}
       </div>
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
           <section className="surface space-y-2 p-5">
-            <div className="flex items-center gap-2"><GtaiMark className="size-6" animated={false} /><p className="text-sm font-semibold">What happened</p><span className="text-[11px] text-muted-foreground">Summary by GTAI from the alert&apos;s data</span></div>
+            <div className="flex items-center gap-2"><GtaiMark className="size-6" animated={false} /><p className="text-sm font-semibold">What happened</p><span className="text-[11px] text-muted-foreground">Plain summary of the alert&apos;s data</span></div>
             <p className="text-[15px] leading-relaxed">{a.summary}</p>
           </section>
           <Section title="What Pulse did">
@@ -53,10 +57,11 @@ export default function AlertPage({ params }: { params: Promise<{ id: string }> 
               <ul className="divide-y text-sm">{actions.map((x) => <li key={x.id} className="flex flex-wrap items-center gap-3 px-5 py-3"><ToneBadge tone={x.mode === "auto" ? "brand" : "info"} dot={false}>{x.mode === "auto" ? "Automatic" : "By a person"}</ToneBadge><span className="min-w-0 flex-1">{ACTION_LABEL[x.kind]}: <span className="font-mono text-xs">{x.subject}</span></span><span className="text-xs text-muted-foreground">{x.liftedAt ? `lifted by ${firstName(x.liftedBy)}` : x.expiresAt && Date.parse(x.expiresAt) > Date.now() ? `until ${when(x.expiresAt)}` : "expired"}</span></li>)}</ul>
             )}
           </Section>
+          {a.kind === "security" && /^(\d{1,3}\.){3}\d{1,3}$|@/.test(a.subject) && <AttackTimeline kind={a.subject.includes("@") ? "account" : "ip"} subject={a.subject} />}
           <Section title="Notes">
             <div className="space-y-3 p-5">
               {a.notes.length === 0 && <p className="text-sm text-muted-foreground">No notes yet.</p>}
-              <ul className="space-y-2">{a.notes.map((n, i) => <li key={i} className="text-sm"><span className="font-medium">{nameOf(n.by)}</span> <span className="text-xs text-muted-foreground">{rel(n.at)}</span><p>{n.text}</p></li>)}</ul>
+              <ul className="space-y-2">{a.notes.map((n, i) => <li key={i} className="text-sm"><PersonName id={n.by} name={nameOf(n.by)} className="font-medium" /> <span className="text-xs text-muted-foreground">{rel(n.at)}</span><p>{n.text}</p></li>)}</ul>
               {a.status !== "closed" && <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (note.trim().length > 1) say.mutate() }}><Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you found or did" aria-label="Note" /><Button type="submit" variant="outline" disabled={say.isPending || note.trim().length < 2}>Add note</Button></form>}
             </div>
           </Section>
