@@ -23,7 +23,7 @@ export const SUITE: SuiteApp[] = [
   { id: "finance", name: "Finance", tagline: "Budgets, spending, payments and the books", icon: Landmark, status: "live", url: "https://finance.ypfafrica.org", devPort: 3100, env: process.env.NEXT_PUBLIC_FINANCE_URL },
   { id: "people", name: "People", tagline: "Hiring, staff records, leave and payroll", icon: Users, status: "live", url: "https://people.ypfafrica.org", devPort: 3200, env: process.env.NEXT_PUBLIC_PEOPLE_URL },
   { id: "studio", name: "Studio", tagline: "AI help for photos, video and design", icon: Clapperboard, status: "live", url: "https://studio.ypfafrica.org", devPort: 3300, env: process.env.NEXT_PUBLIC_STUDIO_URL },
-  { id: "pulse", name: "Pulse", tagline: "Keep YPF running and safe: services, credits and security", icon: Activity, status: "soon", url: "https://pulse.ypfafrica.org", devPort: 3400, env: process.env.NEXT_PUBLIC_PULSE_URL },
+  { id: "pulse", name: "Pulse", tagline: "Keep YPF running and safe: services, credits and security", icon: Activity, status: "live", url: "https://pulse.ypfafrica.org", devPort: 3400, env: process.env.NEXT_PUBLIC_PULSE_URL },
 ]
 
 /** Where an app lives: its env override, localhost in development, else production. */
